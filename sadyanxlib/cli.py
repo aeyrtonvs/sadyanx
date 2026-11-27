@@ -99,14 +99,21 @@ def cmd_list(a) -> None:
 
 def cmd_show(a) -> None:
     t = _find(a.ref)
-    print(t.path.read_text(encoding="utf-8"))
     run_dir = paths.run_dir(t.id)
     items = approvals.load(run_dir)
+    rep = run_dir / "report.md"
+    if a.json:  # the task as the dashboard opens it: its fields, its body, its approvals
+        print(json.dumps({"id": t.id, "meta": t.meta, "body": t.body, "path": str(t.path),
+                          "approvals": [{"id": i["id"], "status": i["status"], "kind": i.get("kind", ""),
+                                         "category": i.get("category", ""), "text": approvals.describe(i)}
+                                        for i in items],
+                          "report": rep.exists()}, ensure_ascii=False))
+        return
+    print(t.path.read_text(encoding="utf-8"))
     if items:
         print("## Approvals")
         for i in items:
             print(f"- {i['status']}: {approvals.describe(i)}")
-    rep = run_dir / "report.md"
     if rep.exists():
         print(f"\nReport: {rep}")
 
@@ -122,8 +129,12 @@ def cmd_run(a) -> None:
     except config.ConfigError as exc:
         die(str(exc))
     if run_mode == "supervised" and not runner.has_terminal():
+        why = runner.run_refusal(t)
+        if why:
+            die(why)
         cmd = f"{paths.sadyanx_bin()} run {t.id}" + (" --watch" if a.watch else "") + \
-              (f" --mode {modes.normalize(a.mode)}" if a.mode else "") + (f" --effort {a.effort}" if a.effort else "")
+              (f" --mode {modes.normalize(a.mode)}" if a.mode else "") + (f" --effort {a.effort}" if a.effort else "") + \
+              (" --move-jira" if a.move_jira else "")
         print(f"task {t.id} runs supervised: it opens a Claude session you watch and answer in a terminal.")
         print(f"  run it in a terminal: {cmd}")
         print(f"  or headless in the background: sadyanx run {t.id} --auto")
@@ -131,23 +142,19 @@ def cmd_run(a) -> None:
     if a.fg or run_mode == "supervised":
         (paths.pids_dir() / f"{t.id}.kill").unlink(missing_ok=True)
         try:
-            status = runner.run_task(a.ref, a.mode, run_mode, a.effort)
+            status = runner.run_task(a.ref, a.mode, run_mode, a.effort, a.move_jira)
         except (runner.RunError, config.ConfigError) as exc:
             die(str(exc))
         print(f"task {t.id}: {status}")
         return
     # validate before detaching so errors show up here, not in a log
-    if paths.kill_file().exists():
-        die("the kill switch is on (sadyanx unkill to clear it)")
-    if t.status in ("draft", "done"):
-        die(f"the task is {t.status}")
-    if t.status in ("running", "verifying"):
-        die("the task is already running")
-    if approvals.pending(paths.run_dir(t.id)):
-        die(f"approvals pending: sadyanx approve {t.id} / sadyanx reject {t.id}")
+    why = runner.run_refusal(t)
+    if why:
+        die(why)
     if t.type == "code":
         config.load().repo(t.get("repo"))
-    extra = (["--mode", modes.normalize(a.mode)] if a.mode else []) + (["--effort", a.effort] if a.effort else [])
+    extra = (["--mode", modes.normalize(a.mode)] if a.mode else []) + (["--effort", a.effort] if a.effort else []) + \
+            (["--move-jira"] if a.move_jira else [])
     _spawn(["run", t.id, "--fg", *extra], t.id)
 
 
@@ -466,6 +473,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("show", help="show one task")
     s.add_argument("ref")
+    s.add_argument("--json", action="store_true", help="fields, body and approvals as JSON (the dashboard reads it)")
     s.set_defaults(fn=cmd_show)
 
     s = sub.add_parser("run", help="run a task: supervised in this terminal, or autonomous in the background "
@@ -478,6 +486,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--mode", type=_mode_arg, help="this run only: " + MODE_HELP)
     s.add_argument("--effort", type=_effort_arg, help="this run only (no automatic step-up for earlier "
                                                       "failures): " + EFFORT_HELP)
+    s.add_argument("--move-jira", action="store_true", help="on the task's first run, the harness moves its Jira "
+                   "ticket to [defaults] start_jira_status (In Progress) first; the dashboard's Run uses it. "
+                   "/task run moves the ticket itself and does not pass it")
     s.set_defaults(fn=cmd_run)
 
     for name, fn, help_ in (("approve", cmd_approve, "approve pending actions and resume"),
@@ -520,7 +531,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_status)
 
-    s = sub.add_parser("mcp", help="local MCP server (stdio) for the desktop dashboard: status, approve, reject")
+    s = sub.add_parser("mcp", help="local MCP server (stdio) for the desktop dashboard: status, task, run, approve, reject")
     s.add_argument("--config", action="store_true", help="print the server entry for Claude Code's MCP config")
     s.set_defaults(fn=cmd_mcp)
 

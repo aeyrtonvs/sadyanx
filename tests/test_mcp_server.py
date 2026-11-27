@@ -37,7 +37,10 @@ class TestMcpServer(unittest.TestCase):
         self.assertIsNone(mcp_server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, {}))
         tools = {t["name"]: t for t in mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, {})
                  ["result"]["tools"]}
-        self.assertEqual(set(tools), {"status", "report", "timeline", "approve", "reject"})
+        self.assertEqual(set(tools), {"status", "task", "report", "timeline", "run", "approve", "reject"})
+        self.assertTrue(tools["task"]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools["run"]["annotations"]["readOnlyHint"])  # a write: the app may ask first
+        self.assertEqual(set(tools["run"]["inputSchema"]["properties"]), {"task"})  # no mode, no flags
         self.assertTrue(tools["timeline"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["report"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["status"]["annotations"]["readOnlyHint"])
@@ -69,6 +72,12 @@ class TestMcpServer(unittest.TestCase):
         self.assertTrue(err)
         self.assertIn("not available inside a sadyanx agent session", text)
 
+    def test_task_runs_show_json(self):
+        run = FakeRun(stdout='{"id": "0005", "meta": {}, "body": "## Acceptance criteria"}')
+        self.assertFalse(call("task", {"task": "0005"}, run=run)[0])
+        self.assertEqual(run.calls[0][0][-3:], ["show", "0005", "--json"])
+        self.assertTrue(call("task", {"task": "0005"}, run=FakeRun(stdout="id: 0005"))[0])
+
     def test_status_must_be_json(self):
         err, text = call("status", {}, run=FakeRun(stdout="Sady: hi"))
         self.assertTrue(err)
@@ -96,7 +105,12 @@ class TestMcpServer(unittest.TestCase):
             ("approve", {"task": "0005", "approval": "3f9a1c2e", "reason": "x"}),     # approve takes no reason
             ("reject", {"task": "0005", "approval": "3f9a1c2e", "reason": "x" * 301}),
             ("reject", {"task": "0005", "approval": "3f9a1c2e", "reason": ["x"]}),
-            ("run", {"task": "0005"}),
+            ("run", {"task": "0005; open -a Calculator"}),
+            ("run", {"task": "0005", "mode": "deep"}),       # no overrides: the task's own mode
+            ("run", {"task": "0005", "auto": True}),
+            ("run", {}),
+            ("task", {"task": "../0005"}),
+            ("task", {"task": "0005", "json": False}),
             ("kill", {}),
         ]
         for name, args in bad:
@@ -113,7 +127,8 @@ class TestMcpServer(unittest.TestCase):
     def test_refuses_everything_inside_an_agent_session(self):
         run = FakeRun()
         for env in ({"SADYANX_GUARD_CTX": "/x/guard.json"}, {"SADYANX_TASK_ID": "0005"}):
-            for name, args in (("status", {}), ("approve", {"task": "0005", "approval": "3f9a1c2e"})):
+            for name, args in (("status", {}), ("approve", {"task": "0005", "approval": "3f9a1c2e"}),
+                               ("run", {"task": "0005"}), ("task", {"task": "0005"})):
                 with self.subTest(env=env, name=name):
                     err, text = call(name, args, env=env, run=run)
                     self.assertTrue(err)
@@ -134,6 +149,73 @@ class TestMcpServer(unittest.TestCase):
         self.assertEqual(replies[1]["error"]["code"], -32700)
         self.assertEqual(len(replies), 2)
 
+
+
+class Script:
+    """subprocess.run answering each call in turn (the CLI, then `open`)."""
+
+    def __init__(self, *answers):
+        self.calls, self.answers = [], list(answers)
+
+    def __call__(self, args, **kw):
+        self.calls.append((args, kw))
+        code, out, err = self.answers.pop(0)
+        return subprocess.CompletedProcess(args, code, out, err)
+
+
+class TestRunTool(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["TMPDIR"] = self.tmp.name
+        tempfile.tempdir = None  # so mkdtemp honors TMPDIR
+
+    def tearDown(self):
+        os.environ.pop("TMPDIR", None)
+        tempfile.tempdir = None
+        self.tmp.cleanup()
+
+    def test_autonomous_starts_in_the_background_and_opens_nothing(self):
+        run = Script((0, "task 0005 running in the background (pid 42).\n", ""))
+        err, text = call("run", {"task": "0005"}, run=run)
+        self.assertFalse(err)
+        self.assertIn("in the background", text)
+        args, kw = run.calls[0]
+        self.assertEqual(args[-3:], ["run", "0005", "--move-jira"])  # the harness moves Jira, as /task run does
+        self.assertNotIn("shell", kw)
+        self.assertEqual(len(run.calls), 1)
+
+    def test_supervised_opens_a_terminal_on_exactly_that_task(self):
+        run = Script((3, "task 0005 runs supervised...\n  run it in a terminal: x; rm -rf ~\n", ""), (0, "", ""))
+        err, text = call("run", {"task": "0005"}, run=run)
+        self.assertFalse(err, text)
+        self.assertIn("Terminal window", text)
+        args = run.calls[1][0]
+        self.assertEqual(args[:3], [mcp_server.OPEN, "-a", "Terminal"])
+        script = Path(args[3])
+        self.assertTrue(script.name.endswith(".command"))
+        self.assertEqual(script.stat().st_mode & 0o777, 0o700)
+        body = script.read_text()
+        # the command comes from the server, never from the CLI's printed text
+        self.assertNotIn("rm -rf ~", body)
+        self.assertTrue(body.rstrip().endswith(f"{paths.sadyanx_bin()} run 0005 --watch --move-jira"))
+        self.assertIn(f"cd {paths.root()}", body)
+
+    def test_refusals_open_nothing(self):
+        for code, err_text in ((1, "sadyanx: the kill switch is on (sadyanx unkill to clear it)\n"),
+                               (1, "sadyanx: the task is already running\n"),
+                               (2, "usage: sadyanx run ...\n")):
+            with self.subTest(err=err_text):
+                run = Script((code, "", err_text))
+                err, text = call("run", {"task": "0005"}, run=run)
+                self.assertTrue(err)
+                self.assertNotIn("sadyanx: ", text[:9])
+                self.assertEqual(len(run.calls), 1)
+
+    def test_terminal_that_does_not_open_is_an_error(self):
+        run = Script((3, "", ""), (1, "", "Unable to find application named 'Terminal'"))
+        err, text = call("run", {"task": "0005"}, run=run)
+        self.assertTrue(err)
+        self.assertIn("sadyanx run 0005", text)
 
 
 class TestReportTool(unittest.TestCase):

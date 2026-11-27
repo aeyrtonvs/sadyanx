@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 import os
 import sys
@@ -176,6 +177,124 @@ class TestStatus(unittest.TestCase):
                                          "tokens_per_finished": 350, "fix_calls": 1, "denials": 2})
         empty = status.weekly([], [], [], now)["current"]
         self.assertEqual((empty["first_pass_pct"], empty["tokens_per_finished"]), (None, None))
+
+    def running_task(self, run="supervised"):
+        """A task in its second run: an earlier run's lines, then this run's start, an agent call,
+        a gate, and the guard's last word."""
+        t = tasks.create("Live one", "x", type="code", repo="r1", status="running", mode="smart",
+                         session_id="sess-9", phase="work")
+        t.set(attempts=2)
+        t.save()
+        paths.pids_dir().mkdir(parents=True, exist_ok=True)
+        (paths.pids_dir() / f"{t.id}.runner").write_text(str(os.getpid()))  # its runner is alive
+        d = paths.run_dir(t.id)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "guard.json").write_text(json.dumps({"interactive": run == "supervised"}))
+        start = dt.datetime.now().replace(microsecond=0) - dt.timedelta(minutes=10)
+        at = lambda m: (start + dt.timedelta(minutes=m)).isoformat()  # noqa: E731
+        (d / "events.log").write_text("\n".join([
+            f"[{at(-60)}] === task {t.id}: Live one",
+            f"[{at(-59)}] gate: make lint",
+            f"[{at(0)}] === task {t.id}: Live one",
+            f"[{at(0)}] agent: resuming supervised session sess-9 (mode smart: opus/xhigh, phase resume)",
+            f"[{at(4)}] agent finished: done",
+            f"[{at(4)}] gate: make test",
+            "  output of make test, no timestamp",
+        ]) + "\n")
+        (d / "usage.jsonl").write_text(json.dumps({"ts": at(-58), "phase": "work", "cost_usd": 2.0}) + "\n" +
+                                       json.dumps({"ts": at(4), "phase": "work", "cost_usd": 0.5,
+                                                   "tokens": {"input": 1, "output": 2}}) + "\n")
+        (d / "audit.jsonl").write_text("\n".join(json.dumps(r) for r in [
+            {"ts": at(2), "tool": "Bash", "verdict": "allow", "category": "", "reason": ""},
+            {"ts": at(5), "tool": "Bash", "verdict": "ask", "category": "deploy", "reason": "irreversible action",
+             "input": json.dumps({"command": "aws ec2 terminate-instances --instance-ids i-1"})},
+        ]) + "\n")
+        return t, start, at
+
+    def transcript(self, session, lines):
+        home = Path(self.state.name) / "claude"
+        (home / "projects" / "wt").mkdir(parents=True, exist_ok=True)
+        (home / "projects" / "wt" / f"{session}.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(home)
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR", None)
+
+    def test_a_running_task_gets_a_live_card(self):
+        t, start, at = self.running_task()
+        utc = lambda m: (start + dt.timedelta(minutes=m)).astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")  # noqa: E731
+        usage_ = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 1000,
+                  "cache_creation_input_tokens": 100}
+        self.transcript("sess-9", [
+            {"type": "assistant", "timestamp": utc(-59), "message": {"id": "m0", "usage": usage_}},  # an earlier run
+            {"type": "user", "timestamp": utc(1), "message": {"content": "hi"}},
+            {"type": "assistant", "timestamp": utc(1), "message": {"id": "m1", "usage": usage_}},
+            {"type": "assistant", "timestamp": utc(1), "message": {"id": "m1", "usage": usage_}},  # same message
+            {"type": "assistant", "timestamp": utc(3), "message": {"id": "m2", "usage": usage_}},
+        ])
+        s = status.snapshot(30)
+        self.assertEqual(s["running"], [t.id])
+        row = next(r for r in s["tasks"] if r["id"] == t.id)
+        live = row["live"]
+        self.assertEqual(live["started"], at(0))  # this run, not the first one
+        self.assertGreaterEqual(live["elapsed_s"], 600)
+        self.assertEqual(live["step"], "gates")
+        self.assertEqual([e["text"] for e in live["recent"]][-2:], ["agent finished: done", "gate: make test"])
+        self.assertLessEqual(len(live["recent"]), status.LIVE_EVENTS)
+        self.assertTrue(all(e["ts"] >= at(0) for e in live["recent"]))
+        self.assertEqual((live["calls"], live["calls_usd"]), (1, 0.5))  # this run's calls only
+        self.assertEqual(live["session_tokens"], 2 * 1115)  # since the run started, each message once
+        self.assertEqual((live["asking"]["category"], live["asking"]["ts"]), ("deploy", at(5)))
+        self.assertIn("terminate-instances", live["asking"]["input"])
+        self.assertEqual(live["parked"], [])
+        self.assertFalse(row["runnable"])
+        self.assertIn("already running", row["run_refusal"])
+        self.assertIsNone(next(r for r in s["tasks"] if r["id"] == self.done.id)["live"])
+        self.assertIn(f"{t.id} (gates)", status.render(30))
+
+    def test_live_card_without_transcript_or_question(self):
+        t, start, at = self.running_task(run="autonomous")
+        with (paths.run_dir(t.id) / "audit.jsonl").open("a") as fh:  # something ran after the ask
+            fh.write(json.dumps({"ts": at(6), "tool": "Bash", "verdict": "allow"}) + "\n")
+        approvals.request_tool(paths.run_dir(t.id), "Bash", {"command": "make deploy"}, "deploy", "deploys")
+        live = next(r for r in status.snapshot(30)["tasks"] if r["id"] == t.id)["live"]
+        self.assertIsNone(live["session_tokens"])
+        self.assertIsNone(live["asking"])  # only a supervised run asks in a terminal
+        self.assertEqual(live["parked"][0]["category"], "deploy")  # parked by a headless run, shown read-only
+        self.assertIsNone(status.last_ask(t.id, at(0)))
+
+    def test_step_follows_the_runner(self):
+        ev = lambda text, kind="note": {"ts": "t", "kind": kind, "text": text}  # noqa: E731
+        cases = [("CI: Bitbucket Pipelines failed on 50a9a56e", "PR CI"), ("code review: /code-review medium", "code review"),
+                 ("pushing feature/x (3 commits)", "publishing"), ("verification failed: 2 problem(s)", "verification"),
+                 ("jira: moving X-1 to In Progress (mode cheap)", "Jira"), ("setup: make setup", "setting up")]
+        for text, label in cases:
+            with self.subTest(text=text):
+                self.assertEqual(status.step([ev("agent: starting"), ev(text)], "work"), label)
+        # agent calls and approvals do not change the step; an unknown line keeps the phase's
+        self.assertEqual(status.step([ev("gate: make test"), ev("work call", "call")], "work"), "gates")
+        self.assertEqual(status.step([ev("something else")], "pr-review"), "PR review")
+
+    def test_what_run_would_do(self):
+        (Path(self.root.name) / "config").mkdir(exist_ok=True)
+        (Path(self.root.name) / "config" / "repos.toml").write_text(
+            '[repos.r1]\npath = "/tmp/r1"\nbase = "main"\nkind = "work"\n')
+        fresh = tasks.create("New", "x", type="code", repo="r1", status="ready", jira="PROJ-1")
+        again = tasks.create("Again", "x", type="code", repo="r1", status="blocked", jira="PROJ-2")
+        again.set(attempts=1)
+        again.save()
+        draft = tasks.create("Draft", "x", type="code", repo="r1", status="draft")
+        lost = tasks.create("Lost", "x", type="code", repo="nope", status="ready")
+        by = {r["id"]: r for r in status.snapshot(30)["tasks"]}
+        self.assertEqual((by[fresh.id]["runnable"], by[fresh.id]["next_run"], by[fresh.id]["moves_jira"]),
+                         (True, "supervised", True))
+        self.assertEqual((by[again.id]["runnable"], by[again.id]["moves_jira"]), (True, False))  # moved on its first run
+        self.assertEqual((by[draft.id]["runnable"], by[draft.id]["run_refusal"]),
+                         (False, "the task is a draft; set it to ready to run it"))
+        self.assertFalse(by[lost.id]["runnable"])
+        self.assertTrue(by[lost.id]["run_refusal"])
+        self.assertFalse(by[self.parked.id]["runnable"])  # its approvals come first
+        paths.kill_file().parent.mkdir(parents=True, exist_ok=True)
+        paths.kill_file().write_text("now")
+        self.assertFalse(any(r["runnable"] for r in status.snapshot(30)["tasks"]))
 
     def test_render_names_spend_worth_a_look(self):
         self.done.set(budget_usd=10, cost_usd=9)

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -13,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sadyanxlib import config, runner, tasks  # noqa: E402
+from sadyanxlib import cli, config, paths, runner, tasks  # noqa: E402
 
 BODY = """## Context
 
@@ -336,6 +337,58 @@ class TestSupervisedRun(unittest.TestCase):
         self.assertEqual(runner.resolve_run_mode(self.task, self.cfg, watch=True), "supervised")
         repo = config.Repo(name="r", path=Path("/x"), kind="personal", base="main", run_mode="supervised")
         self.assertEqual(self.cfg.run_mode(repo), "supervised")
+
+    def test_dashboard_run_moves_the_ticket_on_the_first_run_only(self):
+        self.plan("result")
+        self.task.set(jira="PROJ-7")
+        self.task.save()
+        with mock.patch.object(runner.Runner, "move_jira", return_value="PROJ-7 in In Progress") as move, \
+                mock.patch.object(runner.Runner, "confirm", return_value=True):
+            self.assertEqual(runner.Runner(self.task, self.cfg, move_jira=True).run(), "done")
+        move.assert_called_once_with("In Progress")
+        self.assertIn("jira: PROJ-7 in In Progress", (paths.run_dir(self.task.id) / "events.log").read_text())
+        for attempts, flag in ((1, True), (0, False)):  # moved already / started by /task run
+            with self.subTest(attempts=attempts, flag=flag):
+                self.task.set(status="ready", attempts=attempts)
+                self.task.save()
+                with mock.patch.object(runner.Runner, "move_jira") as move, \
+                        mock.patch.object(runner.Runner, "confirm", return_value=True):
+                    runner.Runner(self.task, self.cfg, move_jira=flag).run()
+                move.assert_not_called()
+        self.cfg.defaults["start_jira_status"] = ""  # turned off
+        self.task.set(status="ready", attempts=0)
+        self.task.save()
+        with mock.patch.object(runner.Runner, "move_jira") as move, \
+                mock.patch.object(runner.Runner, "confirm", return_value=True):
+            runner.Runner(self.task, self.cfg, move_jira=True).run()
+        move.assert_not_called()
+
+    def test_without_a_terminal_run_checks_first_then_hands_over_the_command(self):
+        def run_cli(*argv):
+            out, err = io.StringIO(), io.StringIO()
+
+            def say(*a, file=None, **_):  # print is silenced for these tests: keep what the CLI says
+                (err if file is sys.stderr else out).write(" ".join(map(str, a)) + "\n")
+            with mock.patch.object(runner, "has_terminal", return_value=False), \
+                    mock.patch("builtins.print", side_effect=say), self.assertRaises(SystemExit) as exit_:
+                cli.main(list(argv))
+            return exit_.exception.code, out.getvalue(), err.getvalue()
+
+        code, out, _ = run_cli("run", self.task.id, "--move-jira")
+        self.assertEqual(code, cli.SUPERVISED_ELSEWHERE)
+        self.assertIn(f"run {self.task.id} --move-jira", out)
+        self.task.set(status="draft")
+        self.task.save()
+        code, _, err = run_cli("run", self.task.id, "--move-jira")
+        self.assertEqual(code, 1)  # refused here, not in a terminal opened for nothing
+        self.assertIn("draft", err)
+        self.task.set(status="ready")
+        self.task.save()
+        paths.kill_file().parent.mkdir(parents=True, exist_ok=True)
+        paths.kill_file().write_text("now")
+        code, _, err = run_cli("run", self.task.id)
+        self.assertEqual(code, 1)
+        self.assertIn("kill switch", err)
 
     def test_session_is_interactive_with_live_approvals(self):
         self.plan("result")

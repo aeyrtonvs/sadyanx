@@ -24,6 +24,9 @@ DEFAULTS = {
     "run_mode": "supervised",
     "code_review": "medium",
     "code_review_mode": "smart",
+    # where `sadyanx run --move-jira` (the dashboard's Run) moves a ticket on the task's first run;
+    # "" leaves it. `/task run` moves it itself, with the Jira MCP of its own conversation.
+    "start_jira_status": "In Progress",
 }
 
 RUN_MODES = ("supervised", "autonomous")

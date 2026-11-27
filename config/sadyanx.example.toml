@@ -26,6 +26,10 @@ run_mode = "supervised"
 # Level: off | low | medium | high | xhigh | max (per repo: `code_review` in repos.toml).
 code_review = "medium"
 code_review_mode = "smart"     # who reviews (model + effort); a fresh session with read-only tools
+# A task started from the dashboard (`sadyanx run --move-jira`) moves its Jira ticket here on its
+# first run, with a short cheap-mode session of the harness (never the task's agent). "" leaves it.
+# `/task run` moves it itself before running.
+start_jira_status = "In Progress"
 
 # Modes instead of models: a task says how hard the work is, this table says who does it.
 # subagents = the agent may launch subagents (Agent tool, ~2.6k more tokens per turn).

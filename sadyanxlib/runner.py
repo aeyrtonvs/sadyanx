@@ -236,6 +236,22 @@ def recover_stale(task: Task) -> bool:
     return True
 
 
+def run_refusal(task: Task) -> str:
+    """Why `run` would refuse this task right now, or "". Checked before a run is handed to
+    another process (the background, a terminal) and by `status` for the dashboard's Run."""
+    if paths.kill_file().exists():
+        return "the kill switch is on (sadyanx unkill to clear it)"
+    if task.status == "draft":
+        return "the task is a draft; set it to ready to run it"
+    if task.status == "done":
+        return "the task is done"
+    if task.status in ("running", "verifying") or live_pid(paths.pids_dir() / f"{task.id}.runner", boot_time()):
+        return "the task is already running"
+    if approvals.pending(paths.run_dir(task.id)):
+        return f"approvals pending: sadyanx approve {task.id} / sadyanx reject {task.id}"
+    return ""
+
+
 def has_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
@@ -389,8 +405,11 @@ def pr_review_has_findings(text: str) -> bool:
 
 class Runner:
     def __init__(self, task: Task, cfg: config.Config, mode_override: str | None = None,
-                 run_mode: str | None = None, effort_override: str | None = None):
+                 run_mode: str | None = None, effort_override: str | None = None, move_jira: bool = False):
         self.task = task
+        # started from the dashboard: on the first run, the harness moves the ticket to
+        # [defaults] start_jira_status, as `/task run` does from its own conversation
+        self.start_jira = move_jira
         self.cfg = cfg
         self.run_dir = paths.run_dir(task.id)
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -1525,12 +1544,13 @@ class Runner:
             verdict["unexpected"] = list(verdict.get("unexpected") or []) + moved
             verdict["expected"] = False
 
-    def move_jira(self) -> str:
-        """Move the task's ticket to [pr_ci] ready_jira_status with a short headless session
-        (cheap mode) whose only tools are ToolSearch and the MCP servers, under the guard
-        (nothing approvable: no comments, no edits; moving a status is allowed). Returns a
-        note for the reason; a failure here does not hold the PR up."""
-        key, status = self.task.get("jira"), self.cfg.pr_ci["ready_jira_status"]
+    def move_jira(self, status: str | None = None) -> str:
+        """Move the task's ticket to `status` (default [pr_ci] ready_jira_status) with a short
+        headless session (cheap mode) whose only tools are ToolSearch and the MCP servers, under
+        the guard (nothing approvable: no comments, no edits; moving a status is allowed). Returns
+        a note for the reason; a failure here holds nothing up."""
+        key = self.task.get("jira")
+        status = self.cfg.pr_ci["ready_jira_status"] if status is None else status
         if not key or not status:
             return ""
         mode = self.cfg.mode("cheap")
@@ -1563,6 +1583,13 @@ class Runner:
         if verdict["moved"] or str(verdict.get("status", "")).strip().lower() == status.lower():
             return f"{key} in {status}"
         return f"{key} not moved: {verdict.get('note', '')}"[:200]
+
+    def start_ticket(self) -> None:
+        """First run started from the dashboard: the ticket goes to In Progress, as `/task run`
+        would have done. Never the agent's job; a failure is logged and the run goes on."""
+        status = str(self.cfg.defaults.get("start_jira_status") or "").strip()
+        if self.task.get("jira") and status:
+            self.log("jira: " + (self.move_jira(status) or "not moved"))
 
     # --- the Slack reply (D26) ----------------------------------------------
     def slack_reply(self, result: dict, reason: str) -> tuple[str, str]:
@@ -1735,8 +1762,11 @@ class Runner:
             self.log(f"=== task {self.task.id}: {self.task.title} (retrying the PR)")
             self.save(status="verifying", reason="", phase="work")
             return self.publish(self.last_result())
+        first_run = not int(self.task.num("attempts"))
         self.save(status="running", reason="", phase="work")
         self.log(f"=== task {self.task.id}: {self.task.title}")
+        if self.start_jira and first_run:
+            self.start_ticket()
 
         phase = "work"
         if decided and self.task.get("session_id"):
@@ -1871,9 +1901,9 @@ def open_pr(repo: config.Repo, worktree: Path, payload: dict, log) -> str:
 
 
 def run_task(ref: str, mode_override: str | None = None, run_mode: str | None = None,
-             effort_override: str | None = None) -> str:
+             effort_override: str | None = None, move_jira: bool = False) -> str:
     task = tasks.find(ref)
-    return Runner(task, config.load(), mode_override, run_mode, effort_override).run()
+    return Runner(task, config.load(), mode_override, run_mode, effort_override, move_jira).run()
 
 
 def resolve_run_mode(task: Task, cfg: config.Config, watch: bool = False, auto: bool = False) -> str:

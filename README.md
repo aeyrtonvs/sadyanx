@@ -186,9 +186,16 @@ The same is available as a CLI (`sadyanx --help`): `add`, `list`, `show`, `run`,
 an overview, the queue, usage, the guard and settings: the approvals waiting
 for you, each task's spend against its budget, this week against the last, tokens and the cache
 hit rate per day, tokens by mode, phase or repo, the first-pass rate, and what the guard
-stopped. It reaches sadyanx only through `sadyanx mcp`, a local MCP server with five tools:
-`status`, `report` and `timeline` (read-only), `approve` and `reject`. Approve… or Reject… on a pending action, confirmed in its
-card, decides exactly that action. Not while the kill switch is on. Agents can never use it.
+stopped. Each running task gets a card: its step (work, verify, publish, PR), how long this run
+has gone, its spend against its budget, its session's tokens so far, what it asked you in its
+terminal or parked, and its latest events. Any task opens into its own page (fields, body with
+its criteria, report, timeline), and a ready, blocked, failed or killed task has Run…, which does
+what `/task run` does: supervised, it opens a Terminal window with the session; autonomous, it
+starts in the background; on a first run the harness moves the Jira ticket to In Progress. It
+reaches sadyanx only through `sadyanx mcp`, a local MCP server with seven tools: `status`, `task`,
+`report` and `timeline` (read-only), `run`, `approve` and `reject`. Approve… or Reject… on a
+pending action, confirmed in its card, decides exactly that action. Not while the kill switch is
+on. Agents can never use it.
 
 1. Register the server where the Claude desktop app looks for local MCP servers: in the Claude
    app, **Settings → Developer → Edit Config** opens `claude_desktop_config.json`; add the entry
@@ -199,7 +206,7 @@ card, decides exactly that action. Not while the kill switch is on. Agents can n
    Claude Code sessions use their own list; to call it from there too:
    `claude mcp add --scope user sadyanx -- <python> <repo>/bin/sadyanx mcp`.
 2. Publish `app/dashboard.html` as an artifact with the `desktop` capability and the MCP server
-   `host:sadyanx` (tools `status`, `report`, `timeline`, `approve`, `reject`); asking Claude in the Claude desktop app
+   `host:sadyanx` (tools `status`, `task`, `report`, `timeline`, `run`, `approve`, `reject`); asking Claude in the Claude desktop app
    to publish it is enough. Keep it private.
 3. In the Claude desktop app, open it, choose **Install as app**, and press **Connect**.
 

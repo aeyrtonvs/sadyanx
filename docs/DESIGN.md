@@ -10,7 +10,7 @@
 | Packaging | Personal and simple: one repo, Python stdlib, no services |
 | Autonomy | The goal is full, with guardrails: per-task budget, forbidden actions, approval for the irreversible, kill switch and audit. Repos start supervised (D20) and graduate to autonomous |
 | Irreversible | Merge to main, deploys, talking to third parties, destructive changes |
-| Jira | Moving status: In Progress by `/task run`, Code Review by the harness once the PR is ready (D23); never the task's agent. Commenting: needs approval |
+| Jira | Moving status: In Progress by `/task run` (or by the harness when the dashboard starts the run, D29), Code Review by the harness once the PR is ready (D23); never the task's agent. Commenting: needs approval |
 | PRs | Personal: autonomous. Work: push autonomous, PR needs approval. Then the external PR review is applied (D22) and the PR's CI watched until it passes, with the IaC plan checked (D23); merging stays mine |
 | Verification | Acceptance criteria with evidence + the repo's gates + one `/code-review` per code task (D21, D24) |
 | Isolation | One git worktree per task on my Mac |
@@ -131,7 +131,7 @@ new task reuses the previous one's cache (~1.7k tokens; small, free).
 
 **D13 — Fixed steps run outside the model.** Worktree, setup, gates, push and PR were already
 scripts. Two more moved out: moving the Jira ticket to In Progress is done by `/task run` in your
-session (so code agents need no MCP), and the full gates run once, by the harness; the agent
+session, or by the harness for a run started from the dashboard (D29), so code agents need no MCP, and the full gates run once, by the harness; the agent
 only runs the checks relevant to its change and gets the last lines of any failing gate.
 
 **D14 — Usage you can see, changes you approve.** Every agent call appends its tokens, mode,
@@ -432,7 +432,7 @@ many approvals wait.
   good reason: a page that can run anything is a large door. Now `sadyanx mcp` is a local stdio
   MCP server, registered once in the Claude desktop app's `claude_desktop_config.json` (the installed
   app does not see Claude Code's `~/.claude.json`), and the page declares only `host:sadyanx` with five tools: `status`,
-  `report` and `timeline` (read-only), `approve` and `reject`. That is all the page can reach. Each call runs the CLI in
+  `report` and `timeline` (read-only), `approve` and `reject` (seven since D29: `task` and `run`). That is all the page can reach. Each call runs the CLI in
   a fresh process with an argument list (no shell), so the CLI stays the single path to an
   approval and code changes apply without restarting the server. Ids are checked against their
   shape, `approve` never takes `--all`, and the Claude app may ask me to confirm the two writes.
@@ -509,6 +509,48 @@ gives it a name, a voice and lines per event.
 - **It never breaks anything.** A missing, disabled, nameless or unparsable file means no persona;
   a line adds to the facts and never replaces them.
 - **Next:** the daily digest (Iteration 2) is where a model will write in this voice.
+
+**D29 — Running tasks as cards, and opening or running a task from the dashboard.** Running
+tasks showed as one pill each ("running · 0014 work"): not enough to tell what a run is doing or
+whether it is waiting for me. And starting a task meant going back to a Claude conversation.
+- **A card per running task, from `status`.** A running or verifying task gets `live` in the
+  snapshot: when this run started (its last `=== task` line) and how long it has gone; its step,
+  from the runner's latest line in `events.log` (setting up, Jira, agent at work, checking the
+  result, gates, verification, code review, publishing, PR review, PR CI, plan check, Slack reply),
+  shown on a four-stage track (work, verify, publish, PR); its latest five events and this run's
+  agent calls with their dollars; the tokens of its agent's session since the run started, read
+  from Claude Code's transcript (each message once), because a headless call's dollars only come
+  with its result and a supervised run never gets any; what it parked (shown read-only: a decision
+  waits for the run to end); and, supervised, the gated action the guard last put to me in its
+  terminal, when nothing came after it in the audit. It still goes through the CLI, read-only.
+- **"Open" a task: its own page.** Asked on 2026-11-27: opening meant both reading a task and
+  starting it. A `task` tool (`sadyanx show <task> --json`: fields, body, approvals, read-only)
+  feeds a Task tab beside Report and Timeline; the body is rendered with the same escaping renderer,
+  criteria as checkboxes. Every queue row and running card opens it.
+- **Run, with the same rules as `/task run`.** A `run` tool calls `sadyanx run <task> --move-jira`.
+  `status` says beforehand whether a task can run (`runnable`, `run_refusal`, from the same
+  `runner.run_refusal` the CLI checks: kill switch, draft, done, already running, approvals
+  pending), how (`next_run`) and whether its ticket moves (`moves_jira`); the confirm in the page
+  says all three. Autonomous, the CLI starts it in the background as always. Supervised, the CLI
+  now checks the task can run before it exits 3 (so no terminal opens for nothing), and the server
+  writes a `.command` file in a fresh private temp folder (mode 700) holding only `cd <harness>`
+  and `exec <python> <bin> run <task> --watch --move-jira`, every value quoted, the id checked
+  against its shape, and opens it with `open -a Terminal`. The command is built by the server, never
+  taken from the CLI's printed text. A Terminal.app window, not the Claude app's Terminal panel: an
+  MCP server cannot open a tab there. No mode or effort override from the page: the task's own.
+- **Jira on a dashboard run: the harness.** `/task run` moves the ticket with the Jira MCP of its
+  own conversation. A dashboard run has no conversation, so `--move-jira` makes the runner, on the
+  task's first run, move it to `[defaults] start_jira_status` ("In Progress", "" turns it off) with
+  the same short cheap-mode session that moves it to Code Review (D23): ToolSearch and the MCP
+  servers only, under `guard-review.json` (nothing approvable), a few cents, and a failure is
+  logged without holding the run. Still never the task's agent. `/task run` does not pass the flag.
+- **Locks.** Both new tools sit behind the same two locks as approve and reject: the guard denies
+  every tool of the sadyanx server (an agent could otherwise start another task, or itself), and
+  the server refuses every call from a sadyanx agent session. `run` is not read-only, so the
+  Claude app may ask before it runs. The page declares the two new tools for `host:sadyanx`.
+- **Rejected:** starting supervised runs headless from the dashboard (it would skip supervision,
+  D20), and refusing first runs of Jira tasks from the dashboard (the harness already has a guarded
+  way to move a ticket).
 
 ## Known limits
 
