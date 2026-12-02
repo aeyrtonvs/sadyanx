@@ -5,6 +5,11 @@ did and where the tokens went, in one call. It is what the desktop dashboard (ap
 the app never parses files itself and the CLI stays the single source of truth. No model runs.
 
 Like `sadyanx list`, it first marks a task whose runner is gone as `killed`.
+
+A running task also gets `live`: when this run started, the step it is on, the latest events,
+the tokens of its agent's session so far, what it parked and, supervised, the action it last
+asked you about in its terminal. Every other task says whether the dashboard can start it
+(`runnable`, `next_run`, `moves_jira`).
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import re
 import statistics
 from collections import Counter, defaultdict
 
-from . import approvals, paths, persona, runner, tasks, usage
+from . import approvals, config, paths, persona, runner, tasks, timeline, usage
 
 TASK_FIELDS = ("title", "status", "type", "repo", "mode", "effort", "phase", "attempts", "cost_usd",
                "budget_usd", "jira", "pr_url", "doc_url", "report", "reason", "created", "updated")
@@ -41,6 +46,26 @@ MODEL_FREE = [
     ("ci_reruns", "CI reruns", re.compile(r"^CI: rerunning ")),
 ]
 REASON_CHARS = 240
+LIVE = ("running", "verifying")
+LIVE_EVENTS = 5
+# The step a running task is on, from the runner's latest line in events.log (first match wins).
+STEPS = [
+    ("setting up", re.compile(r"^(?:reusing )?worktree |^setup: ")),
+    ("Jira", re.compile(r"^jira: ")),
+    ("checking the result", re.compile(r"^agent finished: |^no result: ")),
+    ("pre-merge check", re.compile(r"^pre-merge check|^agent: .* phase pre-merge,")),
+    ("agent at work", re.compile(r"^=== task |^agent: |^attempt \d+: |^rerun after ")),
+    ("gates", re.compile(r"^gate: ")),
+    ("code review", re.compile(r"^code review")),
+    ("plan check", re.compile(r"^plan check")),
+    ("verification", re.compile(r"^verification |^review |^publishing with ")),
+    ("PR review", re.compile(r"^external PR review|^pr_review: ")),
+    ("publishing", re.compile(r"^pushing |^PR opened|^PR round|^the PR could not")),
+    ("PR CI", re.compile(r"^CI: |^waiting for |^pr_ci: ")),
+    ("Slack reply", re.compile(r"^slack: ")),
+]
+# what a transcript's usage calls each kind of token
+TRANSCRIPT_TOKENS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
 def audit_records(days: int) -> list[tuple[str, dict]]:
@@ -169,14 +194,122 @@ def weekly(recs: list[dict], rows: list[dict], audit: list[tuple[str, dict]], no
     return out
 
 
-def _task_row(t: tasks.Task) -> dict:
+def _pending(task_id: str) -> list[dict]:
+    return [{"id": i["id"], "kind": i.get("kind", ""), "category": i.get("category", ""),
+             "created": i.get("created", ""), "text": approvals.describe(i)}
+            for i in approvals.pending(paths.run_dir(task_id))]
+
+
+def step(events: list[dict], phase: str) -> str:
+    """What a running task is doing, from the runner's latest event."""
+    for e in reversed(events):
+        if e.get("kind") in ("call", "approval", "guard"):
+            continue
+        for label, pattern in STEPS:
+            if pattern.match(e.get("text", "")):
+                return label
+    return {"pr-review": "PR review", "publish": "publishing", "open-pr": "publishing",
+            "pre-merge": "pre-merge check"}.get(phase, "agent at work")
+
+
+def session_tokens(session_id: str, since: str) -> int | None:
+    """Every token the agent's session spent since `since` (local time, like events.log), from
+    Claude Code's transcript; None without one. Live for both run kinds: the dollar figure of a
+    headless call only comes with its result, and a supervised run never gets one."""
+    path = runner.transcript_path(session_id) if session_id else None
+    if not path:
+        return None
+    try:
+        start = dt.datetime.fromisoformat(since).astimezone(dt.timezone.utc)
+    except ValueError:
+        return None
+    seen: dict[str, dict] = {}
+    try:
+        with path.open("rb") as fh:
+            for raw in fh:
+                if b'"usage"' not in raw:
+                    continue
+                try:
+                    ev = json.loads(raw)
+                    when = dt.datetime.fromisoformat(str(ev.get("timestamp", "")).replace("Z", "+00:00"))
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                msg = ev.get("message") if ev.get("type") == "assistant" else None
+                if when.tzinfo and when >= start and isinstance(msg, dict) and msg.get("id") \
+                        and isinstance(msg.get("usage"), dict):
+                    seen[msg["id"]] = msg["usage"]  # one message is written once per content block
+    except OSError:
+        return None
+    return sum(int(u.get(k) or 0) for u in seen.values() for k in TRANSCRIPT_TOKENS)
+
+
+def last_ask(task_id: str, since: str) -> dict | None:
+    """Supervised: the gated action the guard last put to you in the terminal, if nothing came
+    after it (so it is likely still on screen, or running now that you said yes)."""
+    f = paths.run_dir(task_id) / "audit.jsonl"
+    last = None
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            last = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        break
+    if not isinstance(last, dict) or last.get("verdict") != "ask" or str(last.get("ts", "")) < since:
+        return None
+    return {"ts": last.get("ts", ""), "tool": last.get("tool", ""), "category": last.get("category", ""),
+            "reason": str(last.get("reason", ""))[:REASON_CHARS], "input": str(last.get("input", ""))[:REASON_CHARS]}
+
+
+def live(t: tasks.Task, run: str, now: dt.datetime) -> dict:
+    """The running task's card: this run's start, its step, its latest events, its tokens so far."""
+    evs = timeline.build(t.id)["events"]
+    runner_evs = [e for e in evs if e["kind"] not in ("call", "approval", "guard")]
+    started = next((e["ts"] for e in reversed(runner_evs) if e["text"].startswith("=== task ")),
+                   t.get("updated") or t.get("created"))
+    try:
+        elapsed = max(0, int((now - dt.datetime.fromisoformat(started)).total_seconds()))
+    except (TypeError, ValueError):
+        elapsed = None
+    # an agent call is written when it ends, so within one second it comes before the runner's next line
+    this_run = sorted((e for e in evs if e["ts"] >= (started or "")), key=lambda e: (e["ts"], e["kind"] != "call"))
+    calls = [e for e in this_run if e["kind"] == "call"]
+    return {
+        "started": started or "",
+        "elapsed_s": elapsed,
+        "step": step(this_run, t.get("phase")),
+        "recent": [{k: e.get(k, "") for k in ("ts", "kind", "tone", "text")} for e in this_run[-LIVE_EVENTS:]],
+        "calls": len(calls),
+        "calls_usd": round(sum(e.get("cost_usd", 0) for e in calls), 4),
+        "session_tokens": session_tokens(t.get("session_id"), started) if started else None,
+        "parked": _pending(t.id),
+        "asking": last_ask(t.id, started or "") if run == "supervised" else None,
+    }
+
+
+def _task_row(t: tasks.Task, cfg: config.Config | None = None, now: dt.datetime | None = None) -> dict:
     row = {"id": t.id, **{k: t.get(k) for k in TASK_FIELDS}}
     row["cost_usd"] = t.num("cost_usd")
     row["budget_usd"] = t.num("budget_usd")
     row["run"] = run_kind(t.id)
-    row["pending"] = [{"id": i["id"], "kind": i.get("kind", ""), "category": i.get("category", ""),
-                       "created": i.get("created", ""), "text": approvals.describe(i)}
-                      for i in approvals.pending(paths.run_dir(t.id))] if t.status == "needs-approval" else []
+    row["pending"] = _pending(t.id) if t.status == "needs-approval" else []
+    row["live"] = live(t, row["run"], now or dt.datetime.now()) if t.status in LIVE else None
+    # what Run on the dashboard would do: refused (and why), supervised in a terminal or autonomous
+    refusal = runner.run_refusal(t)
+    next_run = ""
+    if cfg is not None:
+        try:
+            next_run = runner.resolve_run_mode(t, cfg)
+        except config.ConfigError as exc:
+            refusal = refusal or str(exc)
+    row["runnable"] = not refusal
+    row["run_refusal"] = refusal
+    row["next_run"] = next_run
+    row["moves_jira"] = bool(t.get("jira") and not int(t.num("attempts"))
+                             and cfg is not None and str(cfg.defaults.get("start_jira_status") or "").strip())
     return row
 
 
@@ -195,7 +328,12 @@ def snapshot(days: int) -> dict:
     rows = tasks.all_tasks()
     for t in rows:
         runner.recover_stale(t)
-    task_rows = [_task_row(t) for t in rows]
+    try:
+        cfg = config.load()
+    except (config.ConfigError, OSError, ValueError):
+        cfg = None  # the snapshot still answers; Run is then refused with the CLI's own error
+    now = dt.datetime.now()
+    task_rows = [_task_row(t, cfg, now) for t in rows]
     task_rows.sort(key=lambda r: r.get("updated") or r.get("created") or "", reverse=True)
     spend(task_rows)
     kill = paths.kill_file().exists()
@@ -235,7 +373,8 @@ def render(days: int) -> str:
     lines += [
         f"kill switch: {'ON' if s['kill_switch'] else 'off'}",
         f"tasks: {counts}",
-        f"running: {', '.join(s['running']) or 'nothing'}",
+        "running: " + (", ".join(f"{r['id']} ({r['live']['step']})" for r in s["tasks"] if r["live"])
+                       or "nothing"),
         f"waiting for your approval: {s['pending_approvals']}",
         f"guard, last {s['days']} days: {v.get('allow', 0)} allowed, {v.get('deny', 0)} denied, "
         f"{v.get('ask', 0)} parked for approval",

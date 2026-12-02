@@ -28,7 +28,7 @@ KINDS = [
                          r"^no result: |^keep awake: ")),
     ("agent", re.compile(r"^agent(?: finished)?: |^attempt \d+: |^rerun after ")),
     ("gate", re.compile(r"^(?:gate|setup): ")),
-    ("check", re.compile(r"^(?:verification|review|code review|plan check)\b|^publishing with ")),
+    ("check", re.compile(r"^(?:verification|review|code review|plan check|pre-merge check)\b|^publishing with ")),
     ("ship", re.compile(r"^pushing |^PR (?:opened|round|review)|^external PR review|^pr_(?:ci|review): ")),
     ("ci", re.compile(r"^CI: |^waiting for ")),
     ("notify", re.compile(r"^(?:slack|jira): ")),
@@ -36,9 +36,9 @@ KINDS = [
 # The same approval also sits in approvals.json, with its decision: show it once, from there.
 PARKED = re.compile(r"waiting for approval \[[0-9a-f]{8}\]")
 GOOD = re.compile(r"^(?:verification passed|review passed|final status: done|PR opened|slack: reply sent|"
-                  r"plan check: as expected|CI: .* passed on |jira: .* moved)")
+                  r"plan check: as expected|pre-merge check: passed|CI: .* passed on |jira: .* moved)")
 BAD = re.compile(r"^(?:verification failed|review failed|final status: (?:failed|killed|blocked)|"
-                 r"CI: .* (?:failed|error) on |slack: (?:reply NOT|no reply) sent)")
+                 r"CI: .* (?:failed|error) on |slack: (?:reply NOT|no reply) sent|pre-merge check: not ready)")
 
 
 def _clip(text: str, n: int) -> str:

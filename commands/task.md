@@ -33,6 +33,33 @@ together (`!fast !xhigh`). When creating, it is stored in the task; when running
 that run only. Ultra means Fable, which the user keeps for complex infra planning: for a task
 that needs more depth, `!xhigh` or `!max` on smart is the step up, not `!deep`.
 
+## What the agent can do
+
+Scope tasks from these facts, not from guesses; never tell me the agent lacks some access
+without checking here (or `sadyanxlib/modes.py` and `sadyanxlib/guard.py`).
+
+- **Tools.** A code task works in a worktree of its repo with Bash, Read, Edit, Write, Glob,
+  Grep and the web. It gets **no MCP** (no Jira, Slack or Docs): the task body must carry
+  everything it needs from the ticket, and the Jira status is moved by `/task run` and the
+  harness. A research task also gets MCP through ToolSearch (Claude Docs).
+- **My CLIs and credentials.** On a repo with `sandbox = false`, Bash runs `aws`, `kubectl`,
+  `terraform` and the like with my profiles. With the sandbox on, `~/.aws`, `~/.kube`,
+  `~/.docker`, `gh` and keychains are unreadable and the network is limited, so a task that
+  needs them goes on a repo with the sandbox off.
+- **What the guard lets through.** Reads run freely (`aws ... describe/list/get/head`,
+  `kubectl get`, `terraform plan`...). Changes to the outside world (AWS write verbs,
+  `kubectl scale/apply/delete`, `terraform apply`, deploys, comments) are approvable: a
+  supervised run asks me in its terminal, an autonomous one parks them as `needs-approval`, and
+  each one must run as a single command. Forbidden outright: reading or changing credentials
+  (so no `aws ecr get-login-password` and no `docker login` to ECR), `git push`, opening PRs
+  (the harness does it) and merging (always mine).
+
+So **the agent does the work, operations included; I supervise and approve.** Never scope a
+task as docs or a runbook for me to execute, or call a step manual, when the agent can do it
+with my approval. Split a task only where something outside the run has to happen first: a PR
+merged (and applied by CI), a decision pending with someone else, or a credential the agent
+cannot use. Say in `## Notes` which of those comes next and what the follow-up task will do.
+
 Depending on the first argument:
 
 ## `jira <KEY> [repo]` — task from a ticket
@@ -40,7 +67,8 @@ Depending on the first argument:
 1. Read the ticket with the Atlassian MCP (`getAccessibleAtlassianResources` for the cloudId,
    then `getJiraIssue`). Read the relevant comments too.
 2. Pick the repo: the second argument, or inferred from the ticket (component, labels, text).
-   Check it against `sadyanx repos`. If it is unclear, ask me with options.
+   Check it against `sadyanx repos`. If it is unclear, ask me with options. If it is clear but
+   not registered, offer to register it (see "Registering a repo") before going on.
    If it is research with no repo, use `--type research`.
 3. Write the task body in Markdown with these sections:
    - `## Context` — the problem in your own words, with the essentials of the ticket and its link.
@@ -65,9 +93,9 @@ Depending on the first argument:
    wait for my OK before creating the task (ask about the effort in the same message). If they
    came from the ticket and there is no effort question, create it directly.
 6. Create the task: `sadyanx add --title "<KEY>: <summary>" --jira <KEY> --repo <repo> --body-file -`
-   (plus `--mode` / `--effort` if given or agreed) passing the body on stdin (heredoc). The agent will not
-   have Jira access, so the body must hold everything it needs from the ticket. Change `--budget`/`--timeout` only if the task is
-   clearly bigger or smaller than usual.
+   (plus `--mode` / `--effort` if given or agreed) passing the body on stdin (heredoc). A code
+   task gets no MCP, so the body must hold everything it needs from the ticket. Change
+   `--budget`/`--timeout` only if the task is clearly bigger or smaller than usual.
 7. Show me the id and ask whether to run it now (`sadyanx run <id>`).
 
 ## `new` — task from what we just planned
@@ -80,7 +108,35 @@ this work was already attempted and came back (the same rework signals as for `j
 that history in Notes and suggest an effort in the summary, as there.
 
 If a task is large (several independent deliverables), propose splitting it into smaller
-tasks, each with its own criteria, and create them separately.
+tasks, each with its own criteria, and create them separately. If its repo is not registered,
+see "Registering a repo".
+
+## Registering a repo
+
+A code task only runs on a repo in `config/repos.toml` (local and ignored; its header documents
+every key). When a task needs one that is missing:
+
+1. Find the clone (ask me if you cannot). Read its `CLAUDE.md`, `Makefile` or `package.json`
+   and CI config.
+2. Fill the entry from the repo, copying the shape of a registered repo in the same workspace:
+   `kind` (`work` for employer repos), `base` (the branch its PRs target), a `branch` pattern
+   like its existing branches, `publish = "pr"`, the same `bitbucket_keychain`, and `gates` =
+   the repo's own read-only lint and test commands. Do not run them in the main clone.
+3. **PR CI is never left off for lack of a name; find it:**
+   - Bitbucket Pipelines with a `pull-requests:` section: `pr_ci = "pipelines"`.
+   - CI on CodeBuild (e.g. `.aws/codebuild/`): `pr_ci = "codebuild"`. With read-only calls on
+     the CI account's profile, find the build project (`aws codebuild list-projects`) and the
+     pipeline that starts PR builds (`aws codepipeline list-pipelines`, then `get-pipeline` to
+     confirm its source repo and pull-request trigger). Write both with `{base}` in place of
+     the branch, plus `aws_profile`.
+   - If the SSO session has expired, ask me to run `aws sso login --profile <profile>` and
+     carry on once I have.
+4. IaC repos: `plan_check = true`, and `plan_envs` = the environments the PR build into `base`
+   plans (read it from the build's config or tfvars, e.g. its `environment` key; read only
+   that key).
+5. Work repos with an external review comment: `pr_review = true`. Leave `sandbox` at its
+   default unless the task needs my CLIs and credentials (see "What the agent can do").
+6. Show me the new entry and `sadyanx repos`, then go on with the task.
 
 ### When the request came from Slack
 
@@ -120,8 +176,18 @@ task replies there when it is done, after my approval:
    - On repos with `pr_review` or `pr_ci`, the run does not end when the PR opens: it waits
      for the external review comment and the PR's CI, the agent fixes what comes up, the
      harness pushes to the same PR and watches the CI again until it passes (on IaC repos the
-     plan is checked too), then moves the ticket to Code Review. Tell me so, so I do not close
-     the tab early. If it ends `blocked` asking for `aws sso login`, tell me to run it.
+     plan is checked too). Then the agent runs its pre-merge check (read only: what must still
+     hold right before the merge), and only then the ticket moves to Code Review. The PR opens
+     without asking, on work repos too; the merge is mine. Tell me so, so I do not close the
+     tab early. If it ends `blocked` asking for `aws sso login`, tell me to run it.
+3. **A blocked task waiting on a decision** (the PR's CI fails outside the change, the agent
+   stopped to ask, the fix rounds ran out, the pre-merge check failed): read why (`sadyanx show <id>`, `sadyanx log <id>`),
+   look into it if needed, and ask me for the decision. Then pass it to the agent with
+   `sadyanx run <id> --note "<the decision, in English>"`. The note goes into the task's
+   description, before the verbatim ticket. With a PR open, the agent gets a round with it, and
+   the harness pushes its commits to that same PR and watches its CI again. Without a PR, the
+   resumed session reads the updated description. Never commit or push to a task's branch
+   yourself, and never close or recreate its PR to unblock it.
 
 ## `list` / `show <id>` / `log <id>` / `kill [id]` / `unkill`
 

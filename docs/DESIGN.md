@@ -10,8 +10,8 @@
 | Packaging | Personal and simple: one repo, Python stdlib, no services |
 | Autonomy | The goal is full, with guardrails: per-task budget, forbidden actions, approval for the irreversible, kill switch and audit. Repos start supervised (D20) and graduate to autonomous |
 | Irreversible | Merge to main, deploys, talking to third parties, destructive changes |
-| Jira | Moving status: In Progress by `/task run`, Code Review by the harness once the PR is ready (D23); never the task's agent. Commenting: needs approval |
-| PRs | Personal: autonomous. Work: push autonomous, PR needs approval. Then the external PR review is applied (D22) and the PR's CI watched until it passes, with the IaC plan checked (D23); merging stays mine |
+| Jira | Moving status: In Progress by `/task run` (or by the harness when the dashboard starts the run, D29), Code Review by the harness once the PR is ready (D23); never the task's agent. Commenting: needs approval |
+| PRs | Pushed and opened by the harness without asking, personal and work (D30). Then the external PR review is applied (D22), the PR's CI watched until it passes, with the IaC plan checked (D23), and the agent's pre-merge check run (D30); merging stays mine |
 | Verification | Acceptance criteria with evidence + the repo's gates + one `/code-review` per code task (D21, D24) |
 | Isolation | One git worktree per task on my Mac |
 | Input | Jira tickets (most) and tasks planned in Claude without a ticket |
@@ -34,13 +34,13 @@
  /task new ──────┴─> tasks/<id>.md ─(run)─> prepare ─> agent ─> verify ─> publish ─> done
                                               │          ▲        │          │
                                        worktree+setup    └─(fix)──┘    push + PR (harness)
-                                                                       work repo: PR approved
                                                                              │
               pr_review / pr_ci: wait for the external review and the CI ───┘
                  findings or CI failures ─> agent ─> gates ─> push to the same PR ─┐
                        ▲ (up to max_rounds; a transient failure is rerun once)     │
                        └──────────────────── watch the new commit's CI <───────────┘
-                 CI green ─> plan check (IaC) ─> Jira to Code Review ─> done: ready for you
+                 CI green ─> plan check (IaC) ─> pre-merge check (agent, read only)
+                                   ─> Jira to Code Review ─> done: ready for you to merge
 ```
 
 ## Decisions
@@ -131,7 +131,7 @@ new task reuses the previous one's cache (~1.7k tokens; small, free).
 
 **D13 — Fixed steps run outside the model.** Worktree, setup, gates, push and PR were already
 scripts. Two more moved out: moving the Jira ticket to In Progress is done by `/task run` in your
-session (so code agents need no MCP), and the full gates run once, by the harness; the agent
+session, or by the harness for a run started from the dashboard (D29), so code agents need no MCP, and the full gates run once, by the harness; the agent
 only runs the checks relevant to its change and gets the last lines of any failing gate.
 
 **D14 — Usage you can see, changes you approve.** Every agent call appends its tokens, mode,
@@ -286,7 +286,7 @@ repos an external agent posts a review as a PR comment, `## Automated PR Review`
 Code Quality tables, a verdict such as `PROBLEMS_FOUND`, `PASSED_WITH_NOTES`, `NEEDS_ATTENTION`).
 Repos with `pr_review = true` (Bitbucket only) wait for it and act on it.
 - **Waiting.** The runner reads the PR's comments right away and then every `poll_s` (60) for
-  up to `wait_min` (10); measured 2026-11-18, the review lands 45 s to 2 min after the PR
+  up to `wait_min` (5); measured 2026-11-18, the review lands 45 s to 2 min after the PR
   opens. The comment is matched by its first line (`marker`), not its author: it is posted
   with your own account. Top-level, not inline, not a reply, not deleted; the latest wins.
   Network errors keep it polling. No review in time ends the task `done`, saying so; a review
@@ -303,10 +303,10 @@ Repos with `pr_review = true` (Bitbucket only) wait for it and act on it.
   reply on the PR: that would be commenting, which is approvable.
 - **Failing fixes are not pushed.** The PR keeps the verified code; the task ends `failed` with
   phase `pr-review`, so `sadyanx run` goes back to the review (found at once) and retries.
-- **Getting there.** Personal repos and supervised work repos: same runner, right after the PR
-  opens (supervised: the session reopens in the same terminal). Autonomous work repos: the PR
-  waits for approval; `sadyanx approve` opens it, sets phase `pr-review` and starts a run in the
-  background. A runner that dies while waiting is recovered like any other (D19) and its rerun
+- **Getting there.** Same runner, right after the PR opens (supervised: the session reopens in
+  the same terminal). Until D30, an autonomous work repo's PR waited for approval and `sadyanx
+  approve` opened it, set phase `pr-review` and started a run; a PR parked that way is still
+  handled like that. A runner that dies while waiting is recovered like any other (D19) and its rerun
   waits again. `pr-review.md` keeps the comment, `pr-review.json` its verdict, link and
   outcome; the report gets an "External PR review" section; usage records phase `pr-review`.
 - **HTTPS.** The python.org Python ships without CA certificates, so `urllib` failed TLS before
@@ -331,7 +331,7 @@ limits. Decided with me 2026-11-18:
   the `aws sso login` command and keeps polling; still expired at the end → `blocked`.
 - **One wait for both.** After the PR opens, the runner polls the review comment (D22) and the CI
   together (`poll_s`). The CI must start within `start_min` (10) and finish within `wait_min`
-  (30; the PR pipelines take under 15). Either missing → `blocked`, phase `pr-review`, and
+  (15; the PR pipelines take under 15). Either missing → `blocked`, phase `pr-review`, and
   `sadyanx run` waits again. If the review is in and the CI is late, the review round goes first.
 - **One round for both.** Review findings and the failed steps' logs (ANSI stripped, the last
   60k characters of each, fenced as `CI log` data; whole logs kept in `runs/<id>/ci-<n>-failed/`)
@@ -347,6 +347,17 @@ limits. Decided with me 2026-11-18:
   `retry-build` on that PR build only, which I allowed; the rerun is found by its id, since a
   retried CodeBuild build is not started by the pipeline). Failing again, `outside`, or `change`
   with nothing committed → `blocked` with the diagnosis, for me. None of these count as rework.
+- **Unblocking it: my decision, the same PR.** A PR stuck on something only I can decide
+  (an expired exception in the repo's rules, a CVE to accept) is unblocked by giving the agent my
+  decision, not by committing to its branch by hand or recreating the PR:
+  `sadyanx run <id> --note "..."` adds the note to the task's description, before the verbatim
+  ticket, which must stay last because it is fenced off. The harness remembers which description the agent last saw
+  (`body_seen`, a digest). When the PR's round starts and the description has changed, the agent
+  gets a round with it (`pr-instructions.md`), even if the CI is green or the fix rounds ran out.
+  The prompt tells it that my decision outranks "do not change code for an outside failure". Its commits are verified and
+  pushed to the same branch, so to the same PR, and the CI is watched again. Every blocked reason
+  says so. A task from before `body_seen` existed has no record and so no news; `--note` sets the
+  record first. Without a PR open, the resumed session already gets the current description.
 - **App repos: green is enough.** No extra checks of warnings or coverage (my call).
 - **IaC: the plan check (`plan_check`).** Once the CI passes, an independent check (balanced
   mode, no tools, fresh session, like the research review) gets the task, the diff and the plan
@@ -364,7 +375,7 @@ limits. Decided with me 2026-11-18:
   planned environment, it becomes `unexpected` (fail closed). A change the diff explains is not
   unexpected because the task named another environment (a shared module changes them all).
   After a review round the plan is checked on the new commit only.
-- **Ready.** The ticket moves to `ready_jira_status` (`CODE REVIEW` by default, through whatever
+- **Ready.** After the pre-merge check (D30), the ticket moves to `ready_jira_status` (`CODE REVIEW` by default, through whatever
   transition the issue offers into it) in a short headless session in cheap mode whose only
   tools are ToolSearch and the MCP servers, under the guard with nothing approvable (moving a
   status is allowed, commenting is not). A failed move is noted, not fatal. Then `done`: "PR ready
@@ -432,7 +443,7 @@ many approvals wait.
   good reason: a page that can run anything is a large door. Now `sadyanx mcp` is a local stdio
   MCP server, registered once in the Claude desktop app's `claude_desktop_config.json` (the installed
   app does not see Claude Code's `~/.claude.json`), and the page declares only `host:sadyanx` with five tools: `status`,
-  `report` and `timeline` (read-only), `approve` and `reject`. That is all the page can reach. Each call runs the CLI in
+  `report` and `timeline` (read-only), `approve` and `reject` (seven since D29: `task` and `run`). That is all the page can reach. Each call runs the CLI in
   a fresh process with an argument list (no shell), so the CLI stays the single path to an
   approval and code changes apply without restarting the server. Ids are checked against their
   shape, `approve` never takes `--all`, and the Claude app may ask me to confirm the two writes.
@@ -509,6 +520,80 @@ gives it a name, a voice and lines per event.
 - **It never breaks anything.** A missing, disabled, nameless or unparsable file means no persona;
   a line adds to the facts and never replaces them.
 - **Next:** the daily digest (Iteration 2) is where a model will write in this voice.
+
+**D29 — Running tasks as cards, and opening or running a task from the dashboard.** Running
+tasks showed as one pill each ("running · 0014 work"): not enough to tell what a run is doing or
+whether it is waiting for me. And starting a task meant going back to a Claude conversation.
+- **A card per running task, from `status`.** A running or verifying task gets `live` in the
+  snapshot: when this run started (its last `=== task` line) and how long it has gone; its step,
+  from the runner's latest line in `events.log` (setting up, Jira, agent at work, checking the
+  result, gates, verification, code review, publishing, PR review, PR CI, plan check, Slack reply),
+  shown on a four-stage track (work, verify, publish, PR); its latest five events and this run's
+  agent calls with their dollars; the tokens of its agent's session since the run started, read
+  from Claude Code's transcript (each message once), because a headless call's dollars only come
+  with its result and a supervised run never gets any; what it parked (shown read-only: a decision
+  waits for the run to end); and, supervised, the gated action the guard last put to me in its
+  terminal, when nothing came after it in the audit. It still goes through the CLI, read-only.
+- **"Open" a task: its own page.** Asked on 2026-11-27: opening meant both reading a task and
+  starting it. A `task` tool (`sadyanx show <task> --json`: fields, body, approvals, read-only)
+  feeds a Task tab beside Report and Timeline; the body is rendered with the same escaping renderer,
+  criteria as checkboxes. Every queue row and running card opens it.
+- **Run, with the same rules as `/task run`.** A `run` tool calls `sadyanx run <task> --move-jira`.
+  `status` says beforehand whether a task can run (`runnable`, `run_refusal`, from the same
+  `runner.run_refusal` the CLI checks: kill switch, draft, done, already running, approvals
+  pending), how (`next_run`) and whether its ticket moves (`moves_jira`); the confirm in the page
+  says all three. Autonomous, the CLI starts it in the background as always. Supervised, the CLI
+  now checks the task can run before it exits 3 (so no terminal opens for nothing), and the server
+  writes a `.command` file in a fresh private temp folder (mode 700) holding only `cd <harness>`
+  and `exec <python> <bin> run <task> --watch --move-jira`, every value quoted, the id checked
+  against its shape, and opens it with `open -a Terminal`. The command is built by the server, never
+  taken from the CLI's printed text. A Terminal.app window, not the Claude app's Terminal panel: an
+  MCP server cannot open a tab there. No mode or effort override from the page: the task's own.
+- **Jira on a dashboard run: the harness.** `/task run` moves the ticket with the Jira MCP of its
+  own conversation. A dashboard run has no conversation, so `--move-jira` makes the runner, on the
+  task's first run, move it to `[defaults] start_jira_status` ("In Progress", "" turns it off) with
+  the same short cheap-mode session that moves it to Code Review (D23): ToolSearch and the MCP
+  servers only, under `guard-review.json` (nothing approvable), a few cents, and a failure is
+  logged without holding the run. Still never the task's agent. `/task run` does not pass the flag.
+- **Locks.** Both new tools sit behind the same two locks as approve and reject: the guard denies
+  every tool of the sadyanx server (an agent could otherwise start another task, or itself), and
+  the server refuses every call from a sadyanx agent session. `run` is not read-only, so the
+  Claude app may ask before it runs. The page declares the two new tools for `host:sadyanx`.
+- **Rejected:** starting supervised runs headless from the dashboard (it would skip supervision,
+  D20), and refusing first runs of Jira tasks from the dashboard (the harness already has a guarded
+  way to move a ticket).
+
+**D30 — The PR opens without asking, and the pre-merge check is automatic.** Decided with me
+2026-12-02, after using the harness on real work PRs:
+- **No PR approval.** I never rejected a PR the harness asked to open on a work repo (supervised:
+  "Open this PR on the work repo?", autonomous: a parked `open-pr` action). The question only
+  added a stop. Now the harness opens it right after the push on every repo, as D4 already
+  required (only after independent verification, with the credentials in the keychain). The
+  merge stays mine, and the agent still may not push or open PRs itself (the guard). `kind` is
+  now only what the agent is told about the repo. An `open-pr` approval parked before this
+  change is still carried out by `sadyanx approve`.
+- **The pre-merge check.** Once the CI was green and the review handled, I always had to ask the
+  agent "what's next?", and it ran a pre-merge check: the read-only re-checks its PR body or
+  runbook says to do right before the merge (buckets and repositories still empty, a database
+  still stopped, a reading older than an hour), plus whether the branch still merges. Now the
+  harness asks it: at the point where the PR used to be called ready, the task's session resumes
+  with `pre-merge.md` (phase `pre-merge`, the task's own mode, its own agent time). Read only:
+  it must not commit or change anything; a check that fails is reported, not fixed. A plain code
+  change with nothing to re-check says so in one line.
+- **Its verdict.** `done` → the ticket moves to Code Review and the task ends `done`, "PR ready
+  for your review: ...; pre-merge check: <its one-line verdict, with what to do at merge time>".
+  `blocked` → the task ends `blocked` with the agent's blockers, phase `pre-merge`, no rework
+  counted, and the ticket stays. The check's result goes to `pre-merge.json` and a "Pre-merge
+  check" section of the report; `result.json` keeps the work's result.
+- **Reruns.** Phase `pre-merge` keeps what had passed (`ready`, `ready_notes` on the task), so
+  `sadyanx run` runs only the check again, without waiting on the CI. An action the check parks
+  for approval resumes the check with the decision. A note (`--note`) goes to the PR first: a
+  round, its CI, then the check again. A commit made during the check is not pushed: `blocked`.
+  A failed or killed check keeps the phase too. A task with no agent session skips the check
+  and says so.
+- **Rejected:** a cheaper fresh session for the check (it needs the session's context: the
+  runbook, what it already checked and when), and letting it fix what it finds (a fix changes
+  the PR; that is a `--note` round, which goes through the CI again).
 
 ## Known limits
 

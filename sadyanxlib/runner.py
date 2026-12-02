@@ -10,6 +10,7 @@ Any irreversible action parks the task in `needs-approval`; `sadyanx approve` re
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -168,6 +169,21 @@ def fence_untrusted(body: str) -> str:
     return f"{head}\n\n## Ticket (verbatim)\n\n{fence(raw, 'jira ticket')}"
 
 
+def with_note(body: str, note: str, stamp: str) -> str:
+    """The task body with a note from you as a section of its own, placed before the
+    `## Ticket (verbatim)` section, which must stay last: everything after its heading is
+    fenced off as untrusted."""
+    section = f"## Note from your user ({stamp})\n\n{note.strip()}"
+    m = UNTRUSTED_HEADING.search(body)
+    if not m:
+        return f"{body.rstrip()}\n\n{section}\n"
+    return f"{body[:m.start()].rstrip()}\n\n{section}\n\n{body[m.start():]}"
+
+
+def body_digest(body: str) -> str:
+    return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()[:16]
+
+
 def pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -234,6 +250,22 @@ def recover_stale(task: Task) -> bool:
         fh.write(f"[{tasks.now()}] final status: killed {INTERRUPTED}"
                  f"{' (its orphaned agent was stopped)' if agent else ''}\n")
     return True
+
+
+def run_refusal(task: Task) -> str:
+    """Why `run` would refuse this task right now, or "". Checked before a run is handed to
+    another process (the background, a terminal) and by `status` for the dashboard's Run."""
+    if paths.kill_file().exists():
+        return "the kill switch is on (sadyanx unkill to clear it)"
+    if task.status == "draft":
+        return "the task is a draft; set it to ready to run it"
+    if task.status == "done":
+        return "the task is done"
+    if task.status in ("running", "verifying") or live_pid(paths.pids_dir() / f"{task.id}.runner", boot_time()):
+        return "the task is already running"
+    if approvals.pending(paths.run_dir(task.id)):
+        return f"approvals pending: sadyanx approve {task.id} / sadyanx reject {task.id}"
+    return ""
 
 
 def has_terminal() -> bool:
@@ -389,8 +421,11 @@ def pr_review_has_findings(text: str) -> bool:
 
 class Runner:
     def __init__(self, task: Task, cfg: config.Config, mode_override: str | None = None,
-                 run_mode: str | None = None, effort_override: str | None = None):
+                 run_mode: str | None = None, effort_override: str | None = None, move_jira: bool = False):
         self.task = task
+        # started from the dashboard: on the first run, the harness moves the ticket to
+        # [defaults] start_jira_status, as `/task run` does from its own conversation
+        self.start_jira = move_jira
         self.cfg = cfg
         self.run_dir = paths.run_dir(task.id)
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -414,8 +449,10 @@ class Runner:
         self.pr_round = False  # fixing the open PR (its review, its CI): verify with gates only, then push
         self.round_review = False  # this round applies the external review
         self.round_ci = False  # this round fixes a failed CI run
+        self.round_news = False  # this round carries your new instructions
         self.ci_run: ci.CiRun | None = None  # the PR's last CI run seen
         self.pr_notes: list[str] = []  # what happened after the PR opened, for the final reason
+        self.pre_merge_note = ""  # the pre-merge check's verdict, for the final reason
         self.budget = task.num("budget_usd", float(d["budget_usd"]))
         self.timeout_s = task.num("timeout_min", float(d["timeout_min"])) * 60
         self.max_attempts = int(d["max_attempts"])
@@ -558,6 +595,16 @@ class Runner:
 
     def task_body(self) -> str:
         return fence_untrusted(self.task.body.strip())
+
+    def body_seen(self) -> None:
+        """The agent is being sent the task's current description: remember which one."""
+        self.save(body_seen=body_digest(self.task.body))
+
+    def body_news(self) -> bool:
+        """You changed the task's description (a note, a decision) since the agent last saw it.
+        A task from before this was tracked has no record and so no news."""
+        seen = self.task.get("body_seen")
+        return bool(seen) and seen != body_digest(self.task.body)
 
     def initial_prompt(self) -> str:
         common = dict(id=self.task.id, title=self.task.title, body=self.task_body(),
@@ -1052,23 +1099,7 @@ class Runner:
         host, owner, slug = gitops.host_of(gitops.remote_url(self.workdir))
         payload = {"title": title, "body": body, "base": self.repo.base, "branch": branch,
                    "host": host, "owner": owner, "slug": slug}
-        if self.repo.kind == "work" and self.supervised:
-            print(f"\nsadyanx: branch {branch} is pushed. PR on {host}:\n  {title}\n", flush=True)
-            if not self.confirm("Open this PR on the work repo?", default=False):
-                return self.finish("done", f"PR not opened (your call); branch {branch} is pushed", result)
-            url = self.try_open_pr(payload)
-            if url is None:
-                return self.pr_failed(result)
-            self.save(pr_url=url)
-            if self.follows_pr(url):
-                return self.pr_review()
-            return self.finish("done", "" if url else "branch pushed; open the PR by hand", result)
-        if self.repo.kind == "work":
-            item = approvals.request_harness(self.run_dir, "open-pr", payload, "third-party",
-                                             "open a PR on a work repo")
-            self.save(phase="publish")
-            self.log(f"PR waiting for approval [{item['id']}]")
-            return self.finish("needs-approval", "", result)
+        # the PR opens without asking, on work repos too: the merge is still yours (D4)
         url = self.try_open_pr(payload)
         if url is None:
             return self.pr_failed(result)
@@ -1276,7 +1307,14 @@ class Runner:
         review = self.wants_pr_review(url) and not self.review_record().get("handled")
         reader = ci.reader(self.repo, gitops.remote_url(self.workdir), self.repo.base) \
             if self.wants_pr_ci(url) else None
+        # you changed the task (a note, a decision) since the agent last saw it: whatever the CI
+        # says, the agent gets a round with it, and its commits go to this same PR
+        news = self.body_news()
         if not review and reader is None:
+            if news:
+                return self.pr_round_start(url, "", "", news=True)
+            if self.wants_pr_review(url):  # its review was handled in an earlier run
+                return self.ready("", "; ".join(self.pr_notes))
             self.save(phase="work")
             return self.finish("done", "; ".join(self.pr_notes) or "PR open")
         head = self.pr_head()
@@ -1308,19 +1346,23 @@ class Runner:
             elif run.state == "passed":
                 self.log(f"CI: {reader.name} passed on {head[:8]} ({run.url})")
                 self.log_run(reader, run, head, "passed")
-                if not review_text:  # the review's fixes would change the plan: check the next one
+                if not review_text and not news:  # fixes would change the plan: check the next one
                     return self.pr_ready(reader, run)
             else:
                 self.log(f"CI: {reader.name} {run.state} on {head[:8]}: "
                          f"{', '.join(s.name for s in run.failed_steps) or 'no step named'} ({run.url})")
-                stuck = self.ci_stuck(reader, run, head)
+                # your new instructions are what a stuck PR waits for: they get their round
+                stuck = "" if news else self.ci_stuck(reader, run, head)
                 if stuck:
                     return self.finish("blocked", stuck, rework=False)
                 ci_text = self.ci_failure_text(reader, run, head)
-        if not review_text and not ci_text:  # review handled, no CI to watch
-            self.save(phase="work")
-            return self.finish("done", "; ".join(self.pr_notes))
-        return self.pr_round_start(url, review_text, ci_text)
+        if not review_text and not ci_text and not news:  # review handled, no CI to watch
+            return self.ready("", "; ".join(self.pr_notes))
+        return self.pr_round_start(url, review_text, ci_text, news)
+
+    def decide_hint(self) -> str:
+        return (f"to unblock it, give the agent your decision with `sadyanx run {self.task.id} --note "
+                f"\"...\"`: its commits go to the same PR")
 
     def ci_stuck(self, reader, run: ci.CiRun, head: str) -> str:
         """Why a failed run goes to you instead of another round, or ''."""
@@ -1328,11 +1370,11 @@ class Runner:
         diagnosis = self.task.get("ci_diagnosis") or ""
         if self.task.get("ci_retried") == head:
             self.log_run(reader, run, head, "failed again after a retry")
-            return (f"{reader.name} failed again after a retry ({run.url})"
+            return (f"{reader.name} failed again after a retry ({run.url}); {self.decide_hint()}"
                     + (f"; the agent's diagnosis: {diagnosis}" if diagnosis else ""))[:600]
         if rounds >= cap:
             self.log_run(reader, run, head, f"still failing after {rounds} round(s)")
-            return (f"{reader.name} still fails after {rounds} fix round(s) ({run.url})"
+            return (f"{reader.name} still fails after {rounds} fix round(s) ({run.url}); {self.decide_hint()}"
                     + (f"; the agent's last diagnosis: {diagnosis}" if diagnosis else ""))[:600]
         return ""
 
@@ -1352,25 +1394,30 @@ class Runner:
                         steps=", ".join(s.name for s in steps) or "(none named)",
                         logs=fence(logs, "CI log"), where=where)
 
-    def pr_round_start(self, url: str, review_text: str, ci_text: str) -> str:
+    def pr_round_start(self, url: str, review_text: str, ci_text: str, news: bool = False) -> str:
         sections = []
+        if news:
+            sections.append(template("pr-instructions.md", branch=self.task.get("branch"), body=self.task_body()))
+            self.body_seen()
         if review_text:
             sections.append(template("pr-review.md", branch=self.task.get("branch"),
                                      review=fence(review_text, "external PR review")))
         if ci_text:
             sections.append(ci_text)
-        what = " and ".join((["the external review is in"] if review_text else [])
+        what = " and ".join((["you gave new instructions"] if news else [])
+                            + (["the external review is in"] if review_text else [])
                             + (["the PR's CI failed"] if ci_text else []))
         if self.supervised:
             print(f"\nsadyanx: {what}; the session reopens to go through it.\n", flush=True)
         self.log(f"PR round: {what}")
         self.pr_round, self.round_review, self.round_ci = True, bool(review_text), bool(ci_text)
+        self.round_news = news
         self.started = time.monotonic()  # the round gets its own agent time
         self.save(status="running")
         prompt = template("pr-followup.md", pr_url=url, branch=self.task.get("branch"),
                           sections="\n\n".join(sections))
-        return self.attempts(prompt, bool(self.task.get("session_id")), "pr-review" if review_text else "ci-fix",
-                             int(self.task.num("attempts")) + 1)
+        phase = "pr-review" if review_text else "ci-fix" if ci_text else "resume"
+        return self.attempts(prompt, bool(self.task.get("session_id")), phase, int(self.task.num("attempts")) + 1)
 
     def push_review_fixes(self, result: dict) -> str:
         """A round passed verification: push what it committed, then go on watching the PR."""
@@ -1380,7 +1427,9 @@ class Runner:
             self.log(f"pushing {len(new)} commit(s) to the PR ({branch})")
             gitops.push(self.workdir, branch)
         outcome = f"{len(new)} commit(s) pushed to the PR" if new else "nothing changed"
-        if self.wants_pr_review(self.task.get("pr_url")) and (self.round_review or not self.round_ci):
+        # a round with only your instructions has not gone through the external review
+        review_round = self.round_review or not (self.round_ci or self.round_news)
+        if self.wants_pr_review(self.task.get("pr_url")) and review_round:
             info = self.review_record()
             info["outcome"] = outcome if new else "nothing changed (the agent found no finding to apply)"
             info["handled"] = True
@@ -1389,8 +1438,7 @@ class Runner:
         reader = ci.reader(self.repo, gitops.remote_url(self.workdir), self.repo.base) \
             if self.wants_pr_ci(self.task.get("pr_url")) else None
         if reader is None:
-            self.save(phase="work")
-            return self.finish("done", "; ".join(self.pr_notes), result)
+            return self.ready("", "; ".join(self.pr_notes), result=result)
         if self.round_ci:
             cause, diagnosis = result.get("ci_cause") or "", (result.get("summary") or "").strip()
             self.save(ci_diagnosis=diagnosis[:500])
@@ -1407,13 +1455,15 @@ class Runner:
                     self.log_run(reader, self.ci_run, head, "retried (transient failure)", diagnosis[:300])
                     self.log(f"CI: rerunning {reader.name} on {head[:8]} once (the agent judged it transient)")
                 elif cause in ("transient", "outside"):
-                    return self.finish("blocked", f"the CI fails for a reason outside the change; the agent's "
-                                                  f"diagnosis: {diagnosis}"[:600], result, rework=False)
+                    return self.finish("blocked", f"the CI fails for a reason outside the change; "
+                                                  f"{self.decide_hint()}; the agent's diagnosis: {diagnosis}"[:600],
+                                       result, rework=False)
                 else:
-                    return self.finish("blocked", "the CI failed and the agent committed no fix; its diagnosis: "
-                                                  f"{diagnosis}"[:600], result, rework=False)
+                    return self.finish("blocked", f"the CI failed and the agent committed no fix; "
+                                                  f"{self.decide_hint()}; its diagnosis: {diagnosis}"[:600],
+                                       result, rework=False)
         # watch the new commit's CI (or the rerun, or the same run when only the review changed nothing)
-        self.pr_round = self.round_review = self.round_ci = False
+        self.pr_round = self.round_review = self.round_ci = self.round_news = False
         return self.pr_review()
 
     def pr_ready(self, reader, run: ci.CiRun) -> str:
@@ -1433,12 +1483,81 @@ class Runner:
             unplanned = sorted({u["environment"] for u in verdict.get("unplanned") or []})
             if unplanned:
                 notes.append(f"not planned by this CI: {', '.join(unplanned)} (check its own plan; see the report)")
-        jira = self.move_jira()
-        if jira:
-            notes.append(jira)
-        self.save(phase="work")
-        return self.finish("done", "PR ready for your review: " + ", ".join(notes)
-                           + ("; " + "; ".join(self.pr_notes) if self.pr_notes else ""))
+        return self.ready(", ".join(notes), "; ".join(self.pr_notes))
+
+    def ready(self, passed: str, notes: str, decided: str | None = None, result: dict | None = None) -> str:
+        """What the harness watches on the PR has passed (`passed`: its CI and plan; `notes`: its
+        review). The agent's pre-merge check comes next; when it holds, the ticket moves on and
+        the PR is yours to merge. Both are kept on the task, so a rerun in phase pre-merge (after
+        an approval, a kill, a failed check) runs only the check again."""
+        self.save(phase="pre-merge", ready=passed, ready_notes=notes)
+        stop = self.pre_merge(passed or notes, decided)
+        if stop:
+            return stop
+        jira = self.move_jira() if self.wants_pr_ci(self.task.get("pr_url")) else ""
+        head = ", ".join(x for x in (passed, jira) if x)
+        self.save(phase="work", ready="", ready_notes="")
+        return self.finish("done", "PR ready for your review: "
+                           + "; ".join(x for x in (head, self.pre_merge_note, notes) if x), result)
+
+    def pre_merge(self, ready: str, decided: str | None = None) -> str | None:
+        """The pre-merge check (pre-merge.md): the task's session resumes and checks, read only,
+        what must still hold right before the merge (what the PR or its runbook says to re-check,
+        whether the branch still merges). None when it holds; otherwise the task's final status,
+        with phase pre-merge kept, so `sadyanx run` checks again. The work's result stays in
+        result.json (the report and a rerun read it); the check's own goes to pre-merge.json."""
+        self.pre_merge_note = ""
+        if not self.task.get("session_id"):
+            self.log("pre-merge check skipped: no agent session to resume")
+            self.pre_merge_note = "no pre-merge check (no agent session)"
+            return None
+        prompt = template("pre-merge.md", pr_url=self.task.get("pr_url"), base=self.repo.base,
+                          ready=ready or "its review is handled")
+        if decided:
+            prompt = f"{decided}\n\n{prompt}"
+        mode = modes.for_attempt(self.base_mode, self.cfg.modes, 1, effort=self.effort,
+                                 start=self.start_rung, escalate=self.escalate, ceiling=self.ceiling)
+        attempt = int(self.task.num("attempts")) + 1
+        self.save(attempts=attempt, status="running")
+        if self.supervised:
+            print("\nsadyanx: the PR passed what the harness watches; the session reopens for the "
+                  "pre-merge check (read only).\n", flush=True)
+        self.log("pre-merge check: resuming the agent's session")
+        work = self.run_dir / "result.json"
+        kept = work.read_text(encoding="utf-8") if work.exists() else None
+        head = gitops.git("rev-parse", "HEAD", cwd=self.workdir, check=False)
+        self.started = time.monotonic()  # the check gets its own agent time
+        out = self.invoke(prompt, True, mode, "pre-merge", attempt)
+        if kept is not None:
+            work.write_text(kept, encoding="utf-8")
+        else:
+            work.unlink(missing_ok=True)
+        again = f"`sadyanx run {self.task.id}` runs the check again"
+        if "missing" in out:
+            return self.finish("blocked", f"the pre-merge check ended without a result; {again}", rework=False)
+        if "error" in out:
+            if out["error"] == "killed":
+                return self.finish("killed", f"stopped during the pre-merge check; {again}")
+            return self.finish("failed", f"the pre-merge check did not finish ({out['error']}); {again}",
+                               rework=False)
+        result = out["structured"]
+        (self.run_dir / "pre-merge.json").write_text(json.dumps(result, indent=2, ensure_ascii=False),
+                                                     encoding="utf-8")
+        if approvals.pending(self.run_dir):
+            return self.finish("needs-approval", "")
+        if gitops.git("rev-parse", "HEAD", cwd=self.workdir, check=False) != head:
+            return self.finish("blocked", "the pre-merge check committed on the branch, which it must not do; "
+                                          "nothing was pushed, the PR is as it was: look at the worktree, then "
+                                          f"{self.decide_hint()}", rework=False)
+        verdict = (str(result.get("summary") or "").strip().splitlines() or [""])[0].strip()
+        if result["status"] != "done":
+            why = "; ".join(result.get("blockers") or []) or verdict or "no reason given"
+            self.log(f"pre-merge check: not ready: {why[:200]}")
+            return self.finish("blocked", f"the pre-merge check failed: {why}; {again}, or "
+                                          f"{self.decide_hint()}"[:600], rework=False)
+        self.log(f"pre-merge check: passed: {verdict[:200]}")
+        self.pre_merge_note = f"pre-merge check: {verdict}"[:300] if verdict else "pre-merge check passed"
+        return None
 
     def check_plan(self, reader, run: ci.CiRun) -> dict | None:
         """An independent check (balanced mode, no tools, fresh session) of the plan in the
@@ -1525,12 +1644,13 @@ class Runner:
             verdict["unexpected"] = list(verdict.get("unexpected") or []) + moved
             verdict["expected"] = False
 
-    def move_jira(self) -> str:
-        """Move the task's ticket to [pr_ci] ready_jira_status with a short headless session
-        (cheap mode) whose only tools are ToolSearch and the MCP servers, under the guard
-        (nothing approvable: no comments, no edits; moving a status is allowed). Returns a
-        note for the reason; a failure here does not hold the PR up."""
-        key, status = self.task.get("jira"), self.cfg.pr_ci["ready_jira_status"]
+    def move_jira(self, status: str | None = None) -> str:
+        """Move the task's ticket to `status` (default [pr_ci] ready_jira_status) with a short
+        headless session (cheap mode) whose only tools are ToolSearch and the MCP servers, under
+        the guard (nothing approvable: no comments, no edits; moving a status is allowed). Returns
+        a note for the reason; a failure here holds nothing up."""
+        key = self.task.get("jira")
+        status = self.cfg.pr_ci["ready_jira_status"] if status is None else status
         if not key or not status:
             return ""
         mode = self.cfg.mode("cheap")
@@ -1563,6 +1683,13 @@ class Runner:
         if verdict["moved"] or str(verdict.get("status", "")).strip().lower() == status.lower():
             return f"{key} in {status}"
         return f"{key} not moved: {verdict.get('note', '')}"[:200]
+
+    def start_ticket(self) -> None:
+        """First run started from the dashboard: the ticket goes to In Progress, as `/task run`
+        would have done. Never the agent's job; a failure is logged and the run goes on."""
+        status = str(self.cfg.defaults.get("start_jira_status") or "").strip()
+        if self.task.get("jira") and status:
+            self.log("jira: " + (self.move_jira(status) or "not moved"))
 
     # --- the Slack reply (D26) ----------------------------------------------
     def slack_reply(self, result: dict, reason: str) -> tuple[str, str]:
@@ -1730,13 +1857,23 @@ class Runner:
             # the PR is open (approved, or a run cut off while waiting): go on with its review
             self.log(f"=== task {self.task.id}: {self.task.title} (external PR review)")
             return self.pr_review(decided)
+        if self.task.get("phase") == "pre-merge":
+            if self.body_news() and not decided:
+                # your note: a round on the PR first, then its CI and the check again
+                self.log(f"=== task {self.task.id}: {self.task.title} (your note, on the PR)")
+                return self.pr_review()
+            self.log(f"=== task {self.task.id}: {self.task.title} (pre-merge check)")
+            return self.ready(self.task.get("ready"), self.task.get("ready_notes"), decided)
         if self.task.get("phase") == "open-pr":
             # verified and pushed, but the PR failed to open (network, TLS, token): retry just that
             self.log(f"=== task {self.task.id}: {self.task.title} (retrying the PR)")
             self.save(status="verifying", reason="", phase="work")
             return self.publish(self.last_result())
+        first_run = not int(self.task.num("attempts"))
         self.save(status="running", reason="", phase="work")
         self.log(f"=== task {self.task.id}: {self.task.title}")
+        if self.start_jira and first_run:
+            self.start_ticket()
 
         phase = "work"
         if decided and self.task.get("session_id"):
@@ -1747,8 +1884,10 @@ class Runner:
             prompt = ("Pick this task up where you left off. Its current description (it may hold new "
                       "information from the human) is:\n\n" + self.task_body() + self.reply_section())
             resume, phase = True, "resume"
+            self.body_seen()
         else:
             prompt, resume = self.initial_prompt(), False
+            self.body_seen()
         if self.start_rung:
             self.log(f"rerun after {self.start_rung} failed/blocked run(s): starting {self.start_rung} rung(s) up")
         return self.attempts(prompt, resume, phase)
@@ -1871,9 +2010,9 @@ def open_pr(repo: config.Repo, worktree: Path, payload: dict, log) -> str:
 
 
 def run_task(ref: str, mode_override: str | None = None, run_mode: str | None = None,
-             effort_override: str | None = None) -> str:
+             effort_override: str | None = None, move_jira: bool = False) -> str:
     task = tasks.find(ref)
-    return Runner(task, config.load(), mode_override, run_mode, effort_override).run()
+    return Runner(task, config.load(), mode_override, run_mode, effort_override, move_jira).run()
 
 
 def resolve_run_mode(task: Task, cfg: config.Config, watch: bool = False, auto: bool = False) -> str:
@@ -1937,7 +2076,8 @@ def skills_section(workdir: Path) -> str:
 
 
 def apply_harness_approvals(task: Task, cfg: config.Config) -> str | None:
-    """Carry out approved harness-owned actions (opening a work PR). Returns a final status
+    """Carry out approved harness-owned actions (a Slack reply; a work PR parked before PRs
+    opened without asking). Returns a final status
     if the task is finished by them; None means a run follows (the agent resumes, or the
     external PR review is awaited)."""
     run_dir = paths.run_dir(task.id)

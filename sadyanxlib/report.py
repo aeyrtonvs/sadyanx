@@ -163,6 +163,22 @@ def write(task: Task, run_dir: Path, result: dict | None) -> Path:
                 lines.append(f"Plan logs: `{plan['logs']}`; the plan text in `plan.txt`.")
         lines.append("")
 
+    check_file = run_dir / "pre-merge.json"
+    if check_file.exists():
+        try:
+            check = json.loads(check_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            check = {}
+        verdict = "passed" if check.get("status") == "done" else "NOT passed"
+        lines += [f"## Pre-merge check: {verdict}", "", str(check.get("summary") or "").strip(), ""]
+        for c in check.get("criteria") or []:
+            if isinstance(c, dict):
+                mark = "x" if c.get("met") else " "
+                lines.append(f"- [{mark}] {c.get('criterion', '')}: {c.get('evidence', '')}")
+        for b in check.get("blockers") or []:
+            lines.append(f"- Blocker: {b}")
+        lines.append("")
+
     worktree = task.get("worktree")
     if task.type == "code" and worktree and Path(worktree).exists():
         try:

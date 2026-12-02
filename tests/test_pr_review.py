@@ -98,6 +98,14 @@ class TestFindingTheReview(unittest.TestCase):
         self.assertIsNone(runner.gitops.bitbucket_pr_id(""))
 
 
+def fake_pre_merge(r):
+    """A pre-merge check that passes with nothing to check, without an agent."""
+    def check(*_):
+        r.pre_merge_note = "pre-merge check: nothing to check"
+        return None
+    return check
+
+
 class PrReviewCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -141,7 +149,8 @@ class PrReviewCase(unittest.TestCase):
                 mock.patch.object(self.r, "run_gates", side_effect=gates or (lambda attempt: [])) as m["gates"], \
                 mock.patch.object(self.r, "code_review") as m["code_review"], \
                 mock.patch.object(runner.gitops, "commits_ahead", return_value=list(commits)) as m["ahead"], \
-                mock.patch.object(runner.gitops, "push") as m["push"]:
+                mock.patch.object(runner.gitops, "push") as m["push"], \
+                mock.patch.object(self.r, "pre_merge", side_effect=fake_pre_merge(self.r)) as m["pre_merge"]:
             status = self.r.pr_review()
         return status, m
 
@@ -187,11 +196,11 @@ class TestPrReviewRound(PrReviewCase):
     def test_no_review_in_time_ends_done_without_the_agent(self):
         status, m = self.round([[]] * 20)
         self.assertEqual(status, "done")
-        self.assertEqual(m["comments"].call_count, 11)  # right away, then every minute up to minute 10
+        self.assertEqual(m["comments"].call_count, 6)  # right away, then every minute up to minute 5
         m["invoke"].assert_not_called()
         m["push"].assert_not_called()
-        self.assertIn("no external PR review within 10 min", tasks.find(self.task.id).get("reason"))
-        self.assertIn("No review comment on the PR within 10 min", (self.r.run_dir / "report.md").read_text())
+        self.assertIn("no external PR review within 5 min", tasks.find(self.task.id).get("reason"))
+        self.assertIn("No review comment on the PR within 5 min", (self.r.run_dir / "report.md").read_text())
 
     def test_a_review_without_findings_needs_no_agent(self):
         status, m = self.round([[comment(PASSED)]])
@@ -254,7 +263,22 @@ class TestGettingThere(PrReviewCase):
             self.assertEqual(self.r.publish(GOOD), "done")
         review.assert_called_once()
 
+    def test_a_work_pr_opens_without_asking(self):
+        for run_mode in ("autonomous", "supervised"):
+            r = runner.Runner(self.task, self.cfg, run_mode=run_mode)
+            with mock.patch.object(runner.gitops, "commits_ahead", return_value=["abc feat"]), \
+                    mock.patch.object(runner.gitops, "push"), \
+                    mock.patch.object(runner, "open_pr", return_value=PR_URL) as opened, \
+                    mock.patch.object(r, "confirm") as confirm, \
+                    mock.patch.object(r, "pr_review", return_value="done") as review:
+                self.assertEqual(r.publish(GOOD), "done")
+            opened.assert_called_once()
+            confirm.assert_not_called()
+            review.assert_called_once()
+            self.assertEqual(approvals.pending(r.run_dir), [])
+
     def test_approving_the_pr_starts_a_run_for_the_review(self):
+        # a PR parked for approval before PRs opened without asking
         item = approvals.request_harness(self.r.run_dir, "open-pr", {"host": "bitbucket"}, "third-party", "PR")
         approvals.decide(self.r.run_dir, [item["id"]], "approved")
         with mock.patch.object(runner, "open_pr", return_value=PR_URL):
@@ -351,7 +375,7 @@ class TestConfig(unittest.TestCase):
 
     def test_defaults(self):
         cfg = self.load(repos='[repos.a]\npath = "/x"\nbase = "main"\n')
-        self.assertEqual(cfg.pr_review, {"wait_min": 10, "poll_s": 60, "marker": "## Automated PR Review"})
+        self.assertEqual(cfg.pr_review, {"wait_min": 5, "poll_s": 60, "marker": "## Automated PR Review"})
         self.assertFalse(cfg.repos["a"].pr_review)
         cfg = self.load('[pr_review]\nwait_min = 15\n', '[repos.a]\npath = "/x"\nbase = "main"\npr_review = true\n')
         self.assertEqual(cfg.pr_review["wait_min"], 15)

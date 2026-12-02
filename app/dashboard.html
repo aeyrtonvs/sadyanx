@@ -197,7 +197,43 @@ select.btn { padding-right: 6px; }
 .ask .outcome.bad { color: var(--critical); }
 .btn.danger { background: var(--critical-mark); border-color: var(--critical-mark); color: #fff; }
 .btn.quiet { border-color: transparent; background: transparent; color: var(--ink-2); }
-.running { display: flex; flex-wrap: wrap; gap: 8px; }
+/* running now: one card per task in flight */
+.runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; }
+.run-card { position: relative; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius); padding: 13px 15px 14px; display: grid; gap: 11px; min-width: 0; overflow: hidden; }
+.run-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: var(--grad); }
+.rc-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rc-top .title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.rc-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-3); }
+.stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.stage { display: grid; gap: 5px; min-width: 0; font-size: 11px; color: var(--ink-3); }
+.stage i { display: block; height: 4px; border-radius: 2px; background: var(--sunken); }
+.stage.past i { background: color-mix(in srgb, var(--g2) 45%, var(--sunken)); }
+.stage.now i { background: var(--grad); }
+.stage.now { color: var(--ink); font-weight: 600; }
+.stage span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.rc-stats div { display: grid; gap: 1px; min-width: 0; }
+.rc-stats .l { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.rc-stats .n { font-family: var(--font-data); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-stats .n.word { font-family: var(--font-body); font-size: 14px; font-weight: 600; white-space: normal; line-height: 1.25; }
+.rc-stats .s { font-size: 11px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-stats .meter { margin: 3px 0 0; width: 100%; max-width: 90px; }
+@media (max-width: 520px) { .rc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.rc-ask { border: 1px solid var(--warn-mark); background: var(--warn-soft); border-radius: 10px; padding: 8px 10px; display: grid; gap: 5px; font-size: 12.5px; color: var(--warn); }
+.rc-ask pre { margin: 0; font-family: var(--font-data); font-size: 11.5px; color: var(--ink); white-space: pre-wrap; word-break: break-word; max-height: 96px; overflow: auto; }
+.rc-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; border-top: 1px solid var(--line); padding-top: 9px; }
+.rc-events li { display: grid; grid-template-columns: 44px 9px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 12.5px; }
+.rc-events .t { font-family: var(--font-data); font-size: 11px; color: var(--ink-3); text-align: right; }
+.rc-events .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); align-self: center; }
+.rc-events .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.rc-events .k-agent .dot, .rc-events .k-call .dot { background: var(--g2); }
+.rc-events .k-check .dot, .rc-events .k-ci .dot { background: var(--g3); }
+.rc-events .k-ship .dot, .rc-events .k-notify .dot { background: var(--g1); }
+.rc-events .good .dot { background: var(--good-mark); }
+.rc-events .warn .dot { background: var(--warn-mark); }
+.rc-events .bad .dot { background: var(--critical-mark); }
+.rc-events .bad .txt { color: var(--critical); }
+.rc-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .voice { margin: 0; font-family: var(--font-display); font-size: 21px; line-height: 1.3; text-wrap: balance; color: var(--ink); }
 .voice .who { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
@@ -269,6 +305,8 @@ td.r, th.r { text-align: right; }
 td .links { display: flex; gap: 8px; flex-wrap: wrap; }
 .linkbtn { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; font-size: 13px; }
 .linkbtn.mono { font-family: var(--font-data); font-size: inherit; }
+td.t .linkbtn.ttl { color: var(--ink); text-decoration: none; text-align: left; font-weight: 500; }
+td.t .linkbtn.ttl:hover { color: var(--accent); text-decoration: underline; }
 
 /* spend: cost against the budget, and against finished tasks like it */
 td.spend { min-width: 128px; padding-right: 16px; }
@@ -374,6 +412,20 @@ td.spend { min-width: 128px; padding-right: 16px; }
 .md .tbl { overflow-x: auto; margin: 8px 0; }
 .md table { font-size: 12.5px; }
 .md th { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--ink-2); }
+.md li.cb { list-style: none; margin-left: -20px; display: flex; gap: 8px; }
+.md li.cb .box { flex: none; width: 15px; height: 15px; margin-top: 3px; border: 1.5px solid var(--ink-3); border-radius: 4px; display: grid; place-items: center; font-size: 11px; line-height: 1; color: #fff; }
+.md li.cb.on .box { background: var(--good-mark); border-color: var(--good-mark); }
+
+/* a task's own page in the reader: its facts, its body, and Run */
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.facts div { display: grid; gap: 1px; min-width: 0; }
+.facts .l { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.facts .v { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-box { border: 1px solid var(--line); border-left: 3px solid var(--g2); background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); border-radius: 12px; padding: 11px 13px; display: grid; gap: 8px; }
+.run-box p { margin: 0; color: var(--ink-2); font-size: 13px; }
+.run-box .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.run-box .outcome { margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+.run-box .outcome.bad { color: var(--critical); }
 
 /* settings */
 .settings { gap: 18px; }
@@ -396,10 +448,11 @@ td.spend { min-width: 128px; padding-right: 16px; }
   .page.enter > :nth-child(2) { animation-delay: 70ms; }
   .page.enter > :nth-child(3) { animation-delay: 140ms; }
   .page.enter > :nth-child(4) { animation-delay: 210ms; }
-  .page.enter .kpi, .page.enter .mf > div, .page.enter .den, .page.enter .ask { animation: rise .5s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 55ms + 140ms); }
+  .page.enter .kpi, .page.enter .mf > div, .page.enter .den, .page.enter .ask, .page.enter .run-card { animation: rise .5s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 55ms + 140ms); }
   .page.enter tbody tr { animation: rise .4s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 28ms + 80ms); }
   .page.enter .fill { animation: grow-x .8s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 60ms + 180ms); }
   .page.enter .stack { animation: wipe .9s var(--ease) .12s backwards; }
+  .run-card .stage.now i { background-size: 200% 100%; animation: flow 2.4s linear infinite; }
   .page.enter .meter i { animation: grow-x .8s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 28ms + 200ms); }
   .page.enter .wk { animation: rise .5s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 55ms + 260ms); }
   .chart.grow .line { stroke-dasharray: var(--len); animation: draw 1.1s var(--ease) backwards; }
@@ -421,6 +474,7 @@ td.spend { min-width: 128px; padding-right: 16px; }
 @keyframes beat { 50% { transform: scale(1.45); opacity: .55; } }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 var(--warn-ring); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
 @keyframes fade { from { opacity: 0; } }
+@keyframes flow { from { background-position: 0 0; } to { background-position: -200% 0; } }
 @keyframes slide-in { from { transform: translateX(48px); opacity: 0; } }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 </style>
@@ -553,7 +607,7 @@ td.spend { min-width: 128px; padding-right: 16px; }
         <section class="panel settings" id="settings">
           <div class="field">
             <label>Connection</label>
-            <span class="help">This app talks to sadyanx through its local MCP server, which offers five tools and nothing else: <code>status</code>, <code>report</code>, <code>timeline</code>, <code>approve</code> and <code>reject</code>. Register it once in the Claude app: <strong>Settings → Developer → Edit Config</strong>, add under <code>"mcpServers"</code> the entry this command prints, then quit and reopen the Claude app:</span>
+            <span class="help">This app talks to sadyanx through its local MCP server, which offers seven tools and nothing else: <code>status</code>, <code>task</code>, <code>report</code>, <code>timeline</code>, <code>run</code>, <code>approve</code> and <code>reject</code>. Register it once in the Claude app: <strong>Settings → Developer → Edit Config</strong>, add under <code>"mcpServers"</code> the entry this command prints, then quit and reopen the Claude app:</span>
             <div class="row"><input id="setup-cmd" type="text" readonly value="~/.local/bin/sadyanx mcp --config" aria-label="Setup command"><button class="btn" type="button" data-copy-from="setup-cmd">Copy</button></div>
           </div>
           <div class="field">
@@ -566,7 +620,7 @@ td.spend { min-width: 128px; padding-right: 16px; }
           </div>
           <div class="field">
             <label>Shortcuts</label>
-            <span class="help"><kbd>1</kbd> Overview · <kbd>2</kbd> Queue · <kbd>3</kbd> Usage · <kbd>4</kbd> Guard · <kbd>5</kbd> Settings · <kbd>Esc</kbd> closes a report.</span>
+            <span class="help"><kbd>1</kbd> Overview · <kbd>2</kbd> Queue · <kbd>3</kbd> Usage · <kbd>4</kbd> Guard · <kbd>5</kbd> Settings · <kbd>Esc</kbd> closes a task.</span>
           </div>
         </section>
       </div>
@@ -579,11 +633,14 @@ td.spend { min-width: 128px; padding-right: 16px; }
     <div class="reader-head">
       <h2 id="reader-title">Report</h2>
       <div class="seg" role="group" aria-label="View">
-        <button type="button" data-view="report" aria-pressed="true">Report</button>
+        <button type="button" data-view="task" aria-pressed="true">Task</button>
+        <button type="button" data-view="report" aria-pressed="false">Report</button>
         <button type="button" data-view="timeline" aria-pressed="false">Timeline</button>
       </div>
+      <button class="btn primary" type="button" id="reader-run" hidden>Run…</button>
       <button class="btn" type="button" id="reader-close">Close</button>
     </div>
+    <div id="reader-run-box" hidden></div>
     <div class="md" id="reader-body"></div>
   </section>
 </div>
@@ -630,21 +687,38 @@ function exampleSnapshot(days) {
   const tot = Object.values(by_day).reduce((a, b) => { for (const k in b) a[k] = (a[k] || 0) + b[k]; return a; }, {});
   const b = (share) => ({ calls: Math.round(tot.calls * share), tokens: Math.round(tot.tokens * share), output: 0, cost_usd: +(tot.cost_usd * share).toFixed(2), turns: 0, seconds: Math.round(tot.seconds * share) });
   const now = new Date().toISOString().slice(0, 19);
+  const local = (d) => `${ymd(d)}T${d.toTimeString().slice(0, 8)}`;  // the harness writes local time
+  const ago = (s) => local(new Date(Date.now() - s * 1000));
   const t = (id, title, status, extra = {}) => {
     const row = { id, title, status, type: "code", repo: "work-api", mode: "smart", effort: "", phase: "work", attempts: "1", cost_usd: 0, budget_usd: 10, run: "autonomous",
       cost_flag: "", peer_median_usd: 0.95, peers: 7, jira: "", pr_url: "", doc_url: "", report: "", reason: "", created: now, updated: now, pending: [], ...extra };
     row.budget_used = row.run === "supervised" ? null : +(row.cost_usd / row.budget_usd).toFixed(3);
+    if (row.runnable == null) row.runnable = ["ready", "blocked", "failed", "killed"].includes(status) && !row.pending.length;
+    if (row.run_refusal == null) row.run_refusal = row.runnable ? "" : status === "done" ? "the task is done" : ["running", "verifying"].includes(status) ? "the task is already running" : row.pending.length ? "approvals pending" : "";
     return row;
   };
   return {
     generated: now, days, root: "", kill_switch: false, example: true, persona: { name: "Sady", line: "1 waiting for your yes." },
-    counts: { done: 3, "needs-approval": 1, running: 1, blocked: 1 }, running: ["0006"], pending_approvals: 1,
+    counts: { done: 3, "needs-approval": 1, running: 2, blocked: 1, ready: 1 }, running: ["0006", "0008"], pending_approvals: 1,
     tasks: [
-      t("0006", "PROJ-1240: add retries to the export job", "running", { phase: "fix", attempts: "3", cost_usd: 8.42, cost_flag: "budget" }),
+      t("0007", "PROJ-1244: paginate the audit export", "ready", { attempts: "0", jira: "PROJ-1244", next_run: "supervised", moves_jira: true }),
+      t("0006", "PROJ-1240: add retries to the export job", "running", { phase: "work", attempts: "3", cost_usd: 8.42, cost_flag: "budget", jira: "PROJ-1240",
+        live: { started: ago(47 * 60), elapsed_s: 47 * 60, step: "gates", calls: 2, calls_usd: 5.79, session_tokens: 5.5e6, parked: [], asking: null,
+          recent: [{ ts: ago(30 * 60), kind: "check", tone: "bad", text: "verification failed: 2 problem(s)" },
+                   { ts: ago(30 * 60), kind: "agent", tone: "", text: "attempt 3: escalating smart/xhigh -> smart/max" },
+                   { ts: ago(4 * 60), kind: "call", tone: "", text: "fix call, attempt 3 (smart · opus/max): done" },
+                   { ts: ago(3 * 60), kind: "agent", tone: "", text: "agent finished: done" },
+                   { ts: ago(3 * 60), kind: "gate", tone: "", text: "gate: make test" }] } }),
+      t("0008", "PROJ-1246: drop the unused staging queues", "running", { repo: "infra-iac", run: "supervised", attempts: "1", jira: "PROJ-1246",
+        live: { started: ago(12 * 60), elapsed_s: 12 * 60, step: "agent at work", calls: 0, calls_usd: 0, session_tokens: 1.3e6, parked: [],
+          asking: { ts: ago(60), tool: "Bash", category: "deploy", reason: "irreversible action", input: JSON.stringify({ command: "aws sqs delete-queue --queue-url https://sqs.example/staging-old" }) },
+          recent: [{ ts: ago(12 * 60), kind: "start", tone: "", text: "=== task 0008: PROJ-1246: drop the unused staging queues" },
+                   { ts: ago(12 * 60), kind: "note", tone: "", text: "jira: PROJ-1246 in In Progress" },
+                   { ts: ago(12 * 60), kind: "agent", tone: "", text: "agent: starting supervised session (mode smart: opus/high, phase work)" }] } }),
       t("0005", "PROJ-1238: deploy the new worker size", "needs-approval", { repo: "infra-iac", cost_usd: 0.92, pending: [{ id: "3f9a1c2e", kind: "tool", category: "deploy", created: now, text: "[3f9a1c2e] deploy: terraform apply -target=module.worker" }] }),
       t("0004", "PROJ-1234: memory alarms for the worker", "done", { repo: "infra-iac", cost_usd: 2.41, cost_flag: "peers", run: "supervised", pr_url: "https://example.com/pr/12" }),
       t("0003", "Research: slow queries after the release", "done", { type: "research", repo: "", mode: "balanced", cost_usd: 0.38 }),
-      t("0002", "PROJ-1229: fix the flaky checkout test", "blocked", { cost_usd: 1.12, reason: "needs a test database URL" }),
+      t("0002", "PROJ-1229: fix the flaky checkout test", "blocked", { cost_usd: 1.12, reason: "needs a test database URL", next_run: "autonomous", jira: "PROJ-1229" }),
       t("0001", "PROJ-1221: rename the billing env vars", "done", { cost_usd: 0.77, pr_url: "https://example.com/pr/9" }),
     ],
     model_free: { gates: 34, setup: 4, verifications: 15, pushes: 8, prs_opened: 3, ci_results: 6, ci_reruns: 1 },
@@ -745,6 +819,7 @@ function render() {
   const sl = $("#source-label"); sl.textContent = source === "live" ? "your harness" : "example data"; sl.title = source === "live" ? d.root || "" : "";
   $("#stamp").textContent = source === "live" && d.generated ? "updated " + new Date(d.generated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const kp = $("#kill-pill"); kp.className = "pill " + (d.kill_switch ? "critical" : "good"); kp.textContent = d.kill_switch ? "kill switch ON" : "kill switch off";
+  if (!$("#reader").hidden) renderRunBox();
   renderGate(); renderNav(d); renderAttention(d); renderKpis(d); renderWeekly(d); renderModelFree(d); renderChart(d); renderCache(d); renderBreakdown(d); renderQueue(d); renderGuard(d);
 }
 
@@ -833,7 +908,7 @@ async function gateAction() {
   const add = (label, fn, primary = true) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn" + (primary ? " primary" : ""); b.textContent = label; b.onclick = fn; box.appendChild(b); };
   const text = $("#gate-text");
   if (gateMode === "connect") {
-    text.innerHTML = "<strong>Connect to sadyanx.</strong> The app reads your harness through the sadyanx MCP server on this Mac. It can read the status, and approve or reject an action you confirm on screen; nothing else.";
+    text.innerHTML = "<strong>Connect to sadyanx.</strong> The app reads your harness through the sadyanx MCP server on this Mac. It can read the status and your tasks, and run a task or approve or reject an action you confirm on screen; nothing else.";
     add("Connect", async () => { await load(); if (source === "live") startTimer(); });
   } else if (gateMode === "setup") {
     text.innerHTML = "<strong>The sadyanx MCP server is not running in this Claude app.</strong> Register it once (Settings shows the command), then quit and reopen the Claude app. <span class=\"stamp\"></span>";
@@ -881,7 +956,8 @@ function renderAttention(d) {
       <pre>${esc(p.text)}</pre>${err}${foot}</article>`);
   }
   for (const [key, st] of Object.entries(decisions)) if (st.done) parts.push(`<p class="outcome" data-done="${esc(key)}"></p>`);
-  if (running.length) parts.push(`<div class="running">${running.map((t) => `<span class="pill live">running · ${esc(t.id)} ${esc(t.phase || "")}</span>`).join("")}</div>`);
+  if (running.length) parts.push(`<div class="attn-head"><h2>Running now</h2><span class="quiet">${running.length} task${running.length > 1 ? "s" : ""} in flight</span></div>
+    <div class="runs">${running.map(runCard).join("")}</div>`);
   // spend worth a look on tasks still in flight; finished ones keep their flag in the queue
   const watch = d.tasks.filter((t) => t.cost_flag && !["done", "failed", "killed"].includes(t.status));
   if (watch.length) parts.push(`<div class="watch"><h2>Spending to watch</h2>${watch.map((t) => `<div class="watch-row"><button class="linkbtn mono" type="button" data-timeline="${esc(t.id)}" title="Open its timeline">${esc(t.id)}</button>${spendFlag(t)}${spendMeter(t)}<span class="title" title="${esc(t.title)}">${esc(t.title)}</span><span class="num">${fmtUsd(t.cost_usd)}</span></div>`).join("")}</div>`);
@@ -892,6 +968,52 @@ function renderAttention(d) {
     if (st.done) { const el = a.querySelector(`[data-done="${CSS.escape(key)}"]`); if (el) el.textContent = st.done; }
   }
 }
+
+// ---------- running now ----------
+// One card per task in flight, from `live` in the snapshot: the step it is on, how long this run has
+// gone, its spend, what it asked you or parked, and its latest events.
+const STAGES = [["Work", ["setting up", "Jira", "agent at work", "checking the result"]], ["Verify", ["gates", "verification", "code review"]],
+  ["Publish", ["publishing"]], ["PR", ["PR review", "PR CI", "plan check", "pre-merge check", "Slack reply"]]];
+const sinceText = (ts, fallback) => { const t = Date.parse(ts); return Number.isFinite(t) ? fmtDur(Math.max(0, (Date.now() - t) / 1000)) : fallback; };
+function askCommand(input) {
+  try { const v = JSON.parse(input); if (v && typeof v === "object") return String(v.command ?? v.url ?? JSON.stringify(v)); } catch {}
+  return String(input || "");
+}
+function runCard(t, i) {
+  const L = t.live || {};
+  const at = STAGES.findIndex(([, steps]) => steps.includes(L.step));
+  const now = at < 0 ? (["pr-review"].includes(t.phase) ? 3 : 0) : at;
+  const stages = STAGES.map(([name], k) => `<div class="stage${k < now ? " past" : k === now ? " now" : ""}"><i></i><span>${esc(name)}</span></div>`).join("");
+  const capped = t.budget_used != null && t.budget_usd > 0;
+  const spend = capped
+    ? `<span class="n">${fmtUsd(t.cost_usd)}</span>${spendMeter(t, i)}<span class="s">of its ${fmtUsd(t.budget_usd)} budget</span>`
+    : `<span class="n">${fmtUsd(t.cost_usd)}</span><span class="s">${t.run === "supervised" ? "supervised: no cap" : "no budget"}${L.calls_usd ? ` · ${fmtUsd(L.calls_usd)} this run` : ""}</span>`;
+  const tokens = L.session_tokens == null ? `<span class="n">–</span><span class="s">no transcript yet</span>`
+    : `<span class="n">${fmtN(L.session_tokens)}</span><span class="s">in its session, this run</span>`;
+  const ask = L.asking ? `<div class="rc-ask"><span><strong>Asked you in its terminal</strong> ${when(L.asking.ts)} · ${esc(L.asking.category || L.asking.tool)}. Answer it there; once you have, it runs this.</span><pre>${esc(askCommand(L.asking.input) || L.asking.reason)}</pre></div>` : "";
+  const parked = (L.parked || []).length ? `<div class="rc-ask"><span><strong>Parked for your approval:</strong> you can decide once this run ends.</span>${L.parked.map((p) => `<pre>${esc(p.text)}</pre>`).join("")}</div>` : "";
+  const evs = (L.recent || []).slice().reverse().map((e) => {
+    const kind = TL_LABEL[e.kind] ? e.kind : "note"; const tone = ["good", "bad", "warn"].includes(e.tone) ? " " + e.tone : "";
+    return `<li class="k-${kind}${tone}"><span class="t">${esc(String(e.ts).slice(11, 16))}</span><span class="dot" aria-hidden="true"></span><span class="txt" title="${esc(e.text)}">${esc(e.text)}</span></li>`;
+  }).join("");
+  const runKind = t.run || "autonomous";
+  return `<article class="run-card" style="--i:${i}" data-run="${esc(t.id)}">
+    <div class="rc-top"><span class="pill live">${esc(t.status)}</span><button class="linkbtn mono" type="button" data-task="${esc(t.id)}" title="Open the task">${esc(t.id)}</button><span class="title" title="${esc(t.title)}">${esc(t.title)}</span></div>
+    <div class="rc-meta"><span class="chip">${esc(t.repo || (t.type === "research" ? "research" : "–"))}</span><span class="chip">${esc(t.mode || "–")}${t.effort ? "/" + esc(t.effort) : ""}</span><span class="chip">${esc(runKind)}</span>${t.jira ? `<span class="chip">${esc(t.jira)}</span>` : ""}<span>attempt ${esc(t.attempts || "1")}</span></div>
+    <div class="stages" role="img" aria-label="Step: ${esc(L.step || "")}">${stages}</div>
+    <div class="rc-stats">
+      <div><span class="l">Step</span><span class="n word">${esc(L.step || t.phase || "–")}</span><span class="s">phase ${esc(t.phase || "work")}</span></div>
+      <div><span class="l">Running for</span><span class="n" data-since="${esc(L.started || "")}">${esc(sinceText(L.started, L.elapsed_s != null ? fmtDur(L.elapsed_s) : "–"))}</span><span class="s">since ${esc(String(L.started || "").slice(11, 16) || "–")}</span></div>
+      <div><span class="l">Spend</span>${spend}</div>
+      <div><span class="l">Tokens</span>${tokens}</div>
+    </div>
+    ${ask}${parked}
+    ${evs ? `<ol class="rc-events" aria-label="Latest events">${evs}</ol>` : ""}
+    <div class="rc-acts"><button class="btn" type="button" data-task="${esc(t.id)}">Open task</button><button class="btn quiet" type="button" data-timeline="${esc(t.id)}">Full timeline</button>${runKind === "supervised" ? `<span class="stamp">Its session is in a terminal: questions come up there.</span>` : ""}</div>
+  </article>`;
+}
+// the "running for" clocks move between refreshes
+setInterval(() => { document.querySelectorAll("[data-since]").forEach((el) => { const v = sinceText(el.dataset.since, ""); if (v) el.textContent = v; }); }, 15_000);
 
 // ---------- reports ----------
 // A small Markdown renderer for the harness's own reports. Everything is escaped first; the only
@@ -904,7 +1026,9 @@ function md(src) {
   const out = []; const lines = String(src).replace(/\r/g, "").split("\n");
   let list = null, para = [];
   const flushPara = () => { if (para.length) { out.push(`<p>${inline(para.join(" "))}</p>`); para = []; } };
-  const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null; } };
+  const item = (i) => { const c = i.match(/^\[( |x|X)\]\s+(.*)$/);  // task criteria: - [ ] / - [x]
+    return c ? `<li class="cb${c[1] === " " ? "" : " on"}"><span class="box" aria-hidden="true">${c[1] === " " ? "" : "✓"}</span><span>${inline(c[2])}</span></li>` : `<li>${inline(i)}</li>`; };
+  const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.map(item).join("")}</${list.tag}>`); list = null; } };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (/^```/.test(line)) {
@@ -941,16 +1065,18 @@ function md(src) {
 
 // ---------- the task reader: its report and its timeline ----------
 let readerFrom = null;
-const reader = { task: "", view: "report", hasReport: false, cache: {}, filter: "all", example: false };
-function openTask(task, view) {
+const reader = { task: "", view: "task", hasReport: false, cache: {}, filter: "all", example: false };
+function openTask(task, view, runOpen = false) {
   if (!TASK_ID.test(task)) return;
   const t = snap().tasks.find((x) => x.id === task);
   Object.assign(reader, { task, hasReport: !!(mcp && t?.report), cache: {}, filter: "all", example: !mcp });
+  if (!runs[task]?.busy) runs[task] = runOpen ? { open: true } : {};
+  renderRunBox();
   readerFrom = document.activeElement;
   $("#reader-title").textContent = t ? `${task} · ${t.title}` : task;
   $("#reader-title").title = t?.title || "";
   $("#reader").hidden = false; $("#reader-close").focus();
-  showView(view === "report" && reader.hasReport ? "report" : "timeline", true);
+  showView(view === "report" && !reader.hasReport ? "task" : view, true);
 }
 async function showView(view, fresh = false) {
   reader.view = view;
@@ -960,14 +1086,14 @@ async function showView(view, fresh = false) {
   if (reader.cache[view] == null) {
     body.className = "md"; body.innerHTML = `<p class="stamp">Loading…</p>`;
     try {
-      if (reader.example) reader.cache[view] = exampleTimeline(task);
+      if (reader.example) reader.cache[view] = view === "task" ? exampleTask(task) : exampleTimeline(task);
       else {
         const r = await mcp.callTool(SERVER, view, { task }, { cache: false });
         reader.cache[view] = r.payload ?? r.content?.[0]?.text ?? "";
       }
     } catch (e) {
       if (reader.task !== task || reader.view !== view) return;
-      const what = view === "report" ? "the report" : "the timeline";
+      const what = { report: "the report", timeline: "the timeline", task: "the task" }[view];
       const text = toolText(e);
       const p = document.createElement("p"); p.className = "outcome bad";
       p.textContent = /unknown tool/.test(text) || e?.code === "not_in_manifest"
@@ -980,6 +1106,7 @@ async function showView(view, fresh = false) {
     if (reader.task !== task || reader.view !== view) return;  // switched while it loaded
   }
   if (view === "report") { body.className = "md"; body.innerHTML = md(String(reader.cache.report)); }
+  else if (view === "task") renderTaskView(body, reader.cache.task);
   else renderTimeline(body, reader.cache.timeline, fresh || !body.classList.contains("timeline"));
 }
 
@@ -1055,6 +1182,80 @@ function exampleTimeline(task) {
     { ts: at("11:19:03"), kind: "final", tone: "good", text: "final status: done PR ready for your review" },
   ] };
 }
+// ---------- a task's own page: its fields and body ----------
+function renderTaskView(body, raw) {
+  let t = raw;
+  try { if (typeof raw === "string") t = JSON.parse(raw); } catch { t = null; }
+  body.className = "md";
+  if (!t || typeof t.meta !== "object" || typeof t.body !== "string") { body.innerHTML = `<p class="outcome bad">The task came back in a shape this page does not know. Update sadyanx, then quit and reopen the Claude app.</p>`; return; }
+  const m = t.meta || {}; const row = snap().tasks.find((x) => x.id === reader.task) || {};
+  const fact = (l, v) => v ? `<div><span class="l">${esc(l)}</span><span class="v" title="${esc(v)}">${esc(v)}</span></div>` : "";
+  const pr = safeUrl(m.pr_url) ? `<div><span class="l">PR</span><span class="v"><a href="${esc(m.pr_url)}" target="_blank" rel="noopener">${esc(m.pr_url.replace(/^https:\/\//, ""))}</a></span></div>` : "";
+  const facts = [fact("Status", m.status), fact("Type", m.type), fact("Repo", m.repo), fact("Mode", (m.mode || "") + (m.effort ? "/" + m.effort : "")),
+    fact("Next run", row.next_run), fact("Jira", m.jira), fact("Attempts", m.attempts), fact("Spend", m.cost_usd != null ? `${fmtUsd(m.cost_usd)} of ${fmtUsd(m.budget_usd)}` : ""),
+    fact("Branch", m.branch), pr, fact("Created", m.created), fact("Updated", m.updated)].join("");
+  const why = m.reason ? `<p class="outcome${["failed", "blocked", "killed"].includes(m.status) ? " bad" : ""}"></p>` : "";
+  const appr = (t.approvals || []).length ? `<h2>Approvals</h2><ul>${t.approvals.map((a) => `<li><strong>${esc(a.status)}</strong>: <code>${esc(a.text)}</code></li>`).join("")}</ul>` : "";
+  body.innerHTML = `<div class="facts">${facts}</div>${why}${md(t.body)}${appr}${reader.example ? `<p><span class="flag example">example task</span></p>` : ""}`;
+  const w = body.querySelector(".outcome"); if (w) w.textContent = m.reason;  // text, never markup
+}
+function exampleTask(task) {
+  const r = snap().tasks.find((x) => x.id === task) || { id: task, title: task, status: "ready" };
+  return { id: task, approvals: [], report: false, meta: { ...r, attempts: String(r.attempts ?? ""), branch: r.status === "ready" ? "" : `feature/${r.jira || task}` },
+    body: `## Context\n\nThe export job gives up on the first timeout, so a slow partner API drops the whole night's export. See ${r.jira || "the ticket"}.\n\n` +
+      `## Acceptance criteria\n\n- [ ] A timeout is retried up to 3 times with backoff (\`make test\` covers it)\n- [ ] The retry limit is a setting, not a constant\n- [x] No change to the export's output format\n\n` +
+      `## Notes\n\n- Likely in \`export/job.py\`; the client already exposes \`timeout\`.\n- Out of scope: the partner API itself.` };
+}
+
+// ---------- run a task (what `/task run <id>` does) ----------
+const runs = {}; // task id -> {open, busy, done, error}
+const canRun = () => source === "live" && !!mcp && !data?.kill_switch;
+function renderRunBox() {
+  const task = reader.task; const t = snap().tasks.find((x) => x.id === task); const st = runs[task] || {};
+  const btn = $("#reader-run"), box = $("#reader-run-box");
+  const offered = !!t && (t.runnable || st.busy || st.done || st.error);
+  btn.hidden = !offered || st.open || st.busy || !!st.done;
+  btn.disabled = !canRun();
+  btn.title = canRun() ? "" : source === "live" ? "The kill switch is on" : "Open this in the Claude desktop app to run tasks";
+  if (!t || !(st.open || st.busy || st.done || st.error)) { box.hidden = true; box.replaceChildren(); return; }
+  const supervised = t.next_run === "supervised";
+  const what = supervised
+    ? `It runs <strong>supervised</strong>: a Terminal window opens with its Claude session. Its questions and approvals come up there; type <code>/exit</code> when the agent says it is done.`
+    : `It runs <strong>autonomous</strong> in the background, capped at ${fmtUsd(t.budget_usd)}; approvals park it, and you are notified when it ends or needs you.`;
+  const jira = t.moves_jira ? ` First the harness moves <strong>${esc(t.jira)}</strong> to In Progress, as <code>/task run</code> does.` : "";
+  let html;
+  if (st.busy) html = `<p>Starting ${esc(task)}…</p>`;
+  else if (st.done) html = `<p class="outcome"></p><div class="acts"><button class="btn" type="button" data-view-go="timeline">Watch its timeline</button></div>`;
+  else html = `<p>Run task ${esc(task)} now? ${what}${jira}</p>${st.error ? `<p class="outcome bad"></p>` : ""}
+    <div class="acts"><button class="btn primary" type="button" data-run-go="${esc(task)}"${canRun() ? "" : " disabled"}>${supervised ? "Open in Terminal" : "Start in the background"}</button><button class="btn quiet" type="button" data-run-cancel="${esc(task)}">Cancel</button>
+    <button class="btn quiet" type="button" data-copy="${esc(`sadyanx run ${task}`)}">Copy command</button>${canRun() ? "" : `<span class="stamp">${esc($("#reader-run").title)}</span>`}</div>`;
+  box.className = "run-box"; box.hidden = false; box.innerHTML = html;
+  const out = box.querySelector(".outcome"); if (out) out.textContent = st.done || st.error;  // CLI output is text
+}
+async function runTask(task) {
+  const t = snap().tasks.find((x) => x.id === task);
+  if (!TASK_ID.test(task) || !t?.runnable || !canRun() || runs[task]?.busy) return;
+  runs[task] = { busy: true }; renderRunBox();
+  try {
+    // a write: called once, from this click, never retried. The Claude app may ask you to confirm it.
+    const r = await mcp.callTool(SERVER, "run", { task });
+    const out = String(typeof r.payload === "string" ? r.payload : r.content?.[0]?.text || "").trim();
+    delete reader.cache.task; delete reader.cache.timeline;  // both change once it starts
+    runs[task] = { done: out.split("\n").filter(Boolean).slice(0, 3).join("\n").slice(0, 600) || `task ${task} started` };
+    toast(`Started ${task}`);
+  } catch (e) {
+    const text = toolText(e);
+    const why = e?.code === "cancelled" ? "you declined it in the Claude app."
+      : /unknown tool/.test(text) || e?.code === "not_in_manifest" ? "this needs the newer sadyanx server: quit and reopen the Claude app, then try again."
+      : ["server_unavailable", "upstream_error"].includes(e?.code) ? `the answer got lost (${e.code}). It may have started: check the queue before trying again.`
+      : text;
+    runs[task] = { open: true, error: `Not started: ${why}` };
+  }
+  if (reader.task === task) renderRunBox();
+  await load();
+  if (reader.task === task) renderRunBox();
+}
+
 function closeReport() { $("#reader").hidden = true; readerFrom?.focus?.(); }
 $("#reader-close").onclick = closeReport;
 $("#reader").addEventListener("click", (e) => { if (e.target.id === "reader") closeReport(); });
@@ -1296,14 +1497,15 @@ function renderQueue(d) {
   if (!rows.length) { $("#queue").innerHTML = `<tbody><tr><td class="empty">${ui.filter === "all" ? "No tasks yet. Create one with /task." : "Every task is done."}</td></tr></tbody>`; return; }
   $("#queue").innerHTML = `<thead><tr><th>ID</th><th>Status</th><th>Task</th><th>Repo</th><th>Mode</th><th class="r">Tries</th><th class="r">Spend</th><th>Updated</th><th>Open</th></tr></thead><tbody>` +
     rows.map((t, i) => {
-      const links = [];
+      const links = [`<button class="linkbtn" type="button" data-task="${esc(t.id)}">Task</button>`];
       if (safeUrl(t.pr_url)) links.push(`<a href="${esc(t.pr_url)}" target="_blank" rel="noopener">PR</a>`);
       if (safeUrl(t.doc_url)) links.push(`<a href="${esc(t.doc_url)}" target="_blank" rel="noopener">Doc</a>`);
       if (source === "live" && t.report) links.push(`<button class="linkbtn" type="button" data-report="${esc(t.id)}">Report</button>`);
       if (source === "live" || !mcp) links.push(`<button class="linkbtn" type="button" data-timeline="${esc(t.id)}">Timeline</button>`);
+      if (t.runnable) links.push(`<button class="linkbtn" type="button" data-run-ask="${esc(t.id)}" title="${t.next_run === "supervised" ? "Opens a Terminal with its session" : "Starts in the background"}">Run…</button>`);
       const why = t.reason && t.status !== "done" ? `<div class="why">${esc(t.reason)}</div>` : "";
       return `<tr style="--i:${Math.min(i, 18)}"><td class="mono">${esc(t.id)}</td><td><span class="pill ${STATUS[t.status] ?? ""}">${esc(t.status)}</span></td>
-        <td class="t"><div class="ttl">${esc(t.title)}</div>${why}</td><td>${esc(t.repo || (t.type === "research" ? "research" : "–"))}</td>
+        <td class="t"><button class="linkbtn ttl" type="button" data-task="${esc(t.id)}" title="Open the task">${esc(t.title)}</button>${why}</td><td>${esc(t.repo || (t.type === "research" ? "research" : "–"))}</td>
         <td class="mono">${esc(t.mode || "–")}${t.effort ? "/" + esc(t.effort) : ""}</td><td class="r num">${esc(t.attempts || "–")}</td>
         ${spendCell(t, Math.min(i, 18))}<td>${when(t.updated || t.created)}</td><td><div class="links">${links.join("") || "–"}</div></td></tr>`;
     }).join("") + `</tbody>`;
@@ -1345,6 +1547,12 @@ document.addEventListener("click", async (e) => {
   else if (el.dataset.metric) { ui.metric = el.dataset.metric; setPressed("[data-metric]", "metric", ui.metric); renderChart(data || exampleSnapshot(ui.days)); }
   else if (el.dataset.filter) { ui.filter = el.dataset.filter; store.set("filter", ui.filter); setPressed("[data-filter]", "filter", ui.filter); renderQueue(data || exampleSnapshot(ui.days)); }
   else if (el.dataset.report) openTask(el.dataset.report, "report");
+  else if (el.dataset.task) openTask(el.dataset.task, "task");
+  else if (el.dataset.runAsk) openTask(el.dataset.runAsk, "task", true);
+  else if (el.id === "reader-run") { runs[reader.task] = { open: true }; renderRunBox(); }
+  else if (el.dataset.runGo) runTask(el.dataset.runGo);
+  else if (el.dataset.runCancel) { runs[el.dataset.runCancel] = {}; renderRunBox(); }
+  else if (el.dataset.viewGo) { delete reader.cache[el.dataset.viewGo]; showView(el.dataset.viewGo, true); }
   else if (el.dataset.timeline) openTask(el.dataset.timeline, "timeline");
   else if (el.dataset.view) { if (!el.disabled && el.dataset.view !== reader.view) showView(el.dataset.view); }
   else if (el.dataset.tl) { reader.filter = el.dataset.tl; renderTimeline($("#reader-body"), reader.cache.timeline, true); }

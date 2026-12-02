@@ -288,6 +288,7 @@ class TestHarnessControls(unittest.TestCase):
     def test_its_mcp_server_is_forbidden(self):
         everything = ctx(mcp_allow=[r"mcp__.*"])
         for tool in ("mcp__sadyanx__status", "mcp__sadyanx__approve", "mcp__sadyanx__reject",
+                     "mcp__sadyanx__run", "mcp__sadyanx__task", "mcp__my_sadyanx_mcp__run",
                      "mcp__my_sadyanx_mcp__approve", "mcp__SADYANX__status"):
             with self.subTest(tool=tool):
                 self.assertEqual(guard.decide(tool, {"task": "0001", "approval": "3f9a1c2e"}, WT, ctx()).kind, DENY)
@@ -295,6 +296,9 @@ class TestHarnessControls(unittest.TestCase):
         # a pin (the harness's own send session) does not open it either
         pinned = ctx(pinned_calls=[{"tool": r"mcp__sadyanx__approve", "input": {}}])
         self.assertEqual(guard.decide("mcp__sadyanx__approve", {}, WT, pinned).kind, DENY)
+        # starting a task is no exception: an agent could start another one, or itself again
+        pinned = ctx(pinned_calls=[{"tool": r"mcp__sadyanx__run", "input": {"task": "0002"}}])
+        self.assertEqual(guard.decide("mcp__sadyanx__run", {"task": "0002"}, WT, pinned).kind, DENY)
 
     def test_other_servers_keep_their_rules(self):
         # gated as before: only the sadyanx server is singled out

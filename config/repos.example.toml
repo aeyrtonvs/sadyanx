@@ -2,7 +2,7 @@
 # `sadyanx install` copies this file to config/repos.toml (kept out of git): edit that one.
 #
 #   path      the main clone (the agent works in a separate worktree, never here)
-#   kind      personal | work. On work repos the PR needs your approval.
+#   kind      personal | work: what the agent is told about the repo. The PR opens on its own on both.
 #   base      branch the work starts from and the PR targets
 #   setup     commands run once when the worktree is created (install dependencies)
 #   gates     commands that must pass for the task to count as done
@@ -45,8 +45,8 @@
 # branch = "agent/{id}-{slug}"
 # publish = "pr"
 
-# A work repo on Bitbucket: the PR waits for your approval, then its external review and its
-# Bitbucket Pipelines CI are followed until the PR is ready for your review.
+# A work repo on Bitbucket: once the PR opens, its external review and its Bitbucket Pipelines CI
+# are followed, then the agent's pre-merge check, until the PR is ready for your review.
 # [repos.work-api]
 # path = "~/work/api"
 # kind = "work"
