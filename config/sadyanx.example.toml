@@ -57,7 +57,7 @@ subagents = false
 # After the PR opens the run waits for it; the task's agent applies the findings that hold up,
 # the repo's gates run, and the harness pushes to the same PR. One round: it reviews a PR once.
 [pr_review]
-wait_min = 10                       # give up waiting after this long (the task still ends done)
+wait_min = 5                        # give up waiting after this long (the task still ends done)
 poll_s = 60                         # how often to check the PR's comments
 marker = "## Automated PR Review"   # the review comment starts with this (it may use your account)
 
@@ -67,7 +67,7 @@ marker = "## Automated PR Review"   # the review comment starts with this (it ma
 # `plan_check` also get their plan checked against the task. When the CI passes, the ticket
 # moves to ready_jira_status and you are notified that the PR is ready for your review.
 [pr_ci]
-wait_min = 30                       # a run that takes longer counts as stuck (you are notified)
+wait_min = 15                       # a run that takes longer counts as stuck (you are notified)
 start_min = 10                      # no run for the new commit by then: you are notified
 max_rounds = 3                      # fix rounds before the harness stops and hands the PR to you
 ready_jira_status = "CODE REVIEW"   # "" leaves the ticket where it is

@@ -33,11 +33,11 @@ RUN_MODES = ("supervised", "autonomous")
 REVIEW_LEVELS = ("off", "low", "medium", "high", "xhigh", "max")  # /code-review's levels, or off
 
 # The review an external agent posts as a PR comment (repos with pr_review = true).
-PR_REVIEW_DEFAULTS = {"wait_min": 10, "poll_s": 60, "marker": "## Automated PR Review"}
+PR_REVIEW_DEFAULTS = {"wait_min": 5, "poll_s": 60, "marker": "## Automated PR Review"}
 
 # The PR's own CI (repos with pr_ci): how long to wait for it, how many fix rounds, and the
 # Jira status a ticket moves to once its PR is ready for your review ("" = leave it).
-PR_CI_DEFAULTS = {"wait_min": 30, "start_min": 10, "max_rounds": 3, "ready_jira_status": "CODE REVIEW"}
+PR_CI_DEFAULTS = {"wait_min": 15, "start_min": 10, "max_rounds": 3, "ready_jira_status": "CODE REVIEW"}
 PR_CI_KINDS = ("", "pipelines", "codebuild")
 
 SANDBOX_KEYS = ("enabled", "deny_read", "allowed_domains", "allow_write", "allow_local_binding",

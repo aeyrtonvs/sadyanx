@@ -973,7 +973,7 @@ function renderAttention(d) {
 // One card per task in flight, from `live` in the snapshot: the step it is on, how long this run has
 // gone, its spend, what it asked you or parked, and its latest events.
 const STAGES = [["Work", ["setting up", "Jira", "agent at work", "checking the result"]], ["Verify", ["gates", "verification", "code review"]],
-  ["Publish", ["publishing"]], ["PR", ["PR review", "PR CI", "plan check", "Slack reply"]]];
+  ["Publish", ["publishing"]], ["PR", ["PR review", "PR CI", "plan check", "pre-merge check", "Slack reply"]]];
 const sinceText = (ts, fallback) => { const t = Date.parse(ts); return Number.isFinite(t) ? fmtDur(Math.max(0, (Date.now() - t) / 1000)) : fallback; };
 function askCommand(input) {
   try { const v = JSON.parse(input); if (v && typeof v === "object") return String(v.command ?? v.url ?? JSON.stringify(v)); } catch {}

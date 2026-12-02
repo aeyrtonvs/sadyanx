@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -46,3 +47,36 @@ class TestTasks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRunNote(unittest.TestCase):
+    """`sadyanx run <id> --note`: your note goes into the description, before the fenced ticket."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["SADYANX_ROOT"] = self.tmp.name
+        os.environ["SADYANX_STATE"] = str(Path(self.tmp.name) / "state")
+
+    def tearDown(self):
+        os.environ.pop("SADYANX_ROOT", None)
+        os.environ.pop("SADYANX_STATE", None)
+        self.tmp.cleanup()
+
+    def test_note_is_saved_before_the_ticket_and_counts_as_news(self):
+        from sadyanxlib import cli, runner
+        body = "## Context\n\nx\n\n## Ticket (verbatim)\n\nthe ticket\n"
+        t = tasks.create("PROJ-1: x", body, type="code", repo="x", status="blocked")
+        with mock.patch("builtins.print"):
+            cli.add_note(t, "Renew the exception to 2027-01-01.")
+        again = tasks.find(t.id)
+        self.assertEqual(again.get("body_seen"), runner.body_digest(body))  # baseline for an older task
+        self.assertLess(again.body.index("## Note from your user"), again.body.index("## Ticket (verbatim)"))
+        self.assertTrue(again.body.rstrip().endswith("the ticket"))
+        self.assertNotEqual(runner.body_digest(again.body), again.get("body_seen"))
+
+    def test_no_note_on_a_running_task(self):
+        from sadyanxlib import cli
+        t = tasks.create("PROJ-2: y", "## Context\n\ny\n", type="code", repo="x", status="running")
+        with self.assertRaises(SystemExit):
+            cli.add_note(t, "do something else")
+        self.assertNotIn("Note from your user", tasks.find(t.id).body)

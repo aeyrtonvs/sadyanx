@@ -53,6 +53,7 @@ STEPS = [
     ("setting up", re.compile(r"^(?:reusing )?worktree |^setup: ")),
     ("Jira", re.compile(r"^jira: ")),
     ("checking the result", re.compile(r"^agent finished: |^no result: ")),
+    ("pre-merge check", re.compile(r"^pre-merge check|^agent: .* phase pre-merge,")),
     ("agent at work", re.compile(r"^=== task |^agent: |^attempt \d+: |^rerun after ")),
     ("gates", re.compile(r"^gate: ")),
     ("code review", re.compile(r"^code review")),
@@ -207,7 +208,8 @@ def step(events: list[dict], phase: str) -> str:
         for label, pattern in STEPS:
             if pattern.match(e.get("text", "")):
                 return label
-    return {"pr-review": "PR review", "publish": "publishing", "open-pr": "publishing"}.get(phase, "agent at work")
+    return {"pr-review": "PR review", "publish": "publishing", "open-pr": "publishing",
+            "pre-merge": "pre-merge check"}.get(phase, "agent at work")
 
 
 def session_tokens(session_id: str, since: str) -> int | None:

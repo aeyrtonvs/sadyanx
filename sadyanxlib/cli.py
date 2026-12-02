@@ -121,8 +121,25 @@ def cmd_show(a) -> None:
 SUPERVISED_ELSEWHERE = 3  # exit code: the run needs a terminal; /task opens one
 
 
+def add_note(t: tasks.Task, note: str) -> None:
+    """Add your note to the task's description, so its next round sees it (once: the command
+    printed for a supervised run does not carry it again)."""
+    if not note.strip():
+        die("--note is empty")
+    why = runner.run_refusal(t)
+    if why:
+        die(why)
+    if not t.get("body_seen"):  # a task from before this was tracked: what the agent saw is the body as it is
+        t.set(body_seen=runner.body_digest(t.body))
+    t.body = runner.with_note(t.body, note, tasks.now()[:16].replace("T", " "))
+    t.save()
+    print(f"task {t.id}: note added to its description")
+
+
 def cmd_run(a) -> None:
     t = _find(a.ref)
+    if a.note:
+        add_note(t, a.note)
     try:
         # --fg is the headless run in the foreground, so it means autonomous unless --watch
         run_mode = runner.resolve_run_mode(t, config.load(), a.watch, a.auto or a.fg)
@@ -489,6 +506,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--move-jira", action="store_true", help="on the task's first run, the harness moves its Jira "
                    "ticket to [defaults] start_jira_status (In Progress) first; the dashboard's Run uses it. "
                    "/task run moves the ticket itself and does not pass it")
+    s.add_argument("--note", help="add this to the task's description (a decision, new instructions) before "
+                   "running it; on a task with an open PR the agent gets a round with it and its commits go to "
+                   "the same PR")
     s.set_defaults(fn=cmd_run)
 
     for name, fn, help_ in (("approve", cmd_approve, "approve pending actions and resume"),

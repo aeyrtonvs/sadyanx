@@ -23,8 +23,8 @@ You drive it from Claude Code with a `/task` command.
   `/code-review`. Failures go back to the same agent session.
 - **The whole PR loop.** sadyanx (never the agent) pushes and opens the PR, waits for an external
   review comment if your team has a review bot, watches the PR's CI (Bitbucket Pipelines or AWS
-  CodeBuild), sends failures back to the agent, checks Terraform plans against the task, and
-  moves the Jira ticket to Code Review when the PR is ready.
+  CodeBuild), sends failures back to the agent, checks Terraform plans against the task, has the
+  agent run its pre-merge check, and moves the Jira ticket to Code Review when the PR is ready.
 - **Supervised or autonomous.** Watch the agent in a terminal and answer it, or let it run headless
   with a budget and a time limit and get notified.
 - **Token-aware.** Tasks pick a mode (ultra/smart/balanced/cheap) instead of a model, escalate
@@ -95,7 +95,8 @@ Open Claude Code in the sadyanx folder and describe your repos. For example:
 
 Things worth knowing when you (or Claude) fill a repo in:
 
-- `kind = "work"` makes opening the PR wait for your approval; `personal` opens it on its own.
+- `kind` (`personal` or `work`) only tells the agent what kind of repo it is in: the PR opens on
+  its own on both, and the merge is always yours.
 - `gates` are the commands that decide whether the work is done. Prefer the ones the CI runs, so
   a green run here means a green PR.
 - `branch` takes `{id}`, `{jira}` and `{slug}`: e.g. `feature/{jira}-{slug}`.
@@ -264,14 +265,13 @@ A task says how hard the work is; `config/sadyanx.toml` says who does it.
    rest) and the review is not run again; the external PR review is the next look. Research tasks must leave the document link and
    `report.md`, and an independent reviewer (balanced mode, no tools) checks the report against
    the criteria. Failures go back to the same agent (up to `max_attempts`).
-4. **Publish** (done by the harness, not the agent): push the branch and open the PR. On
-   `personal` repos the PR opens on its own; on `work` repos it waits for your approval and the
-   harness opens it on Bitbucket with the credentials in the keychain.
+4. **Publish** (done by the harness, not the agent): push the branch and open the PR, without
+   asking (on Bitbucket with the credentials in the keychain). Merging it stays yours.
 5. **External PR review** (repos with `pr_review = true`, Bitbucket): the harness checks the PR
-   every minute for up to 10 for the review comment another agent posts (`## Automated PR
+   every minute for up to 5 for the review comment another agent posts (`## Automated PR
    Review`). When it arrives, the same agent goes through each finding, fixes the ones that hold
    up and says why it left the rest; the gates run again and the harness pushes to the same
-   PR. Fixes that fail the gates are not pushed. No review in 10 minutes: the task goes on
+   PR. Fixes that fail the gates are not pushed. No review in 5 minutes: the task goes on
    anyway. Settings in `[pr_review]` of `sadyanx.toml`.
 6. **PR CI** (repos with `pr_ci`): at the same time it watches the PR's pipeline (Bitbucket
    Pipelines, or AWS CodeBuild for repos whose CI runs there). Failed steps' logs go to the same agent, in
@@ -279,13 +279,18 @@ A task says how hard the work is; `config/sadyanx.toml` says who does it.
    watches the new commit's CI, up to 3 rounds. A failure outside the change is rerun once if
    it looks transient, otherwise handed to you. On IaC repos (`plan_check`) an independent
    check reads the plan and stops on anything the task does not explain; environments the CI
-   does not plan (`plan_envs` in the repo) are listed for your review instead. When it is green, the
-   Jira ticket moves to Code Review and you get "PR ready for your review"; the merge is yours.
-   Settings in `[pr_ci]` of `sadyanx.toml`.
-7. **Slack reply** (tasks created from a Slack message): the agent drafts the body; the harness
+   does not plan (`plan_envs` in the repo) are listed for your review instead. Settings in
+   `[pr_ci]` of `sadyanx.toml`.
+7. **Pre-merge check**: once the CI is green (and the review handled), the same agent session
+   resumes, read only, and checks what must still hold right before the merge: what the PR or its
+   runbook says to re-check (live resources, a plan that may be stale) and whether the branch
+   still merges. When it holds, the Jira ticket moves to Code Review and you get "PR ready for
+   your review", with anything to do at merge time; the merge is yours. When it does not, the
+   task ends `blocked` saying why, and `sadyanx run` checks again.
+8. **Slack reply** (tasks created from a Slack message): the agent drafts the body; the harness
    wraps it in the `[slack]` format (greeting, body, sign-off), shows it to you and sends it
    back to the same conversation or thread only on your yes. Settings in `[slack]`.
-8. **Report**: `runs/<id>/report.md` + a macOS notification (and iPhone, if you set up ntfy).
+9. **Report**: `runs/<id>/report.md` + a macOS notification (and iPhone, if you set up ntfy).
    Every agent call's tokens go to `runs/<id>/usage.jsonl` for `sadyanx usage`.
 
 Statuses: `draft → ready → running → verifying → done`, or `needs-approval`, `blocked`,

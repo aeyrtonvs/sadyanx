@@ -176,8 +176,18 @@ task replies there when it is done, after my approval:
    - On repos with `pr_review` or `pr_ci`, the run does not end when the PR opens: it waits
      for the external review comment and the PR's CI, the agent fixes what comes up, the
      harness pushes to the same PR and watches the CI again until it passes (on IaC repos the
-     plan is checked too), then moves the ticket to Code Review. Tell me so, so I do not close
-     the tab early. If it ends `blocked` asking for `aws sso login`, tell me to run it.
+     plan is checked too). Then the agent runs its pre-merge check (read only: what must still
+     hold right before the merge), and only then the ticket moves to Code Review. The PR opens
+     without asking, on work repos too; the merge is mine. Tell me so, so I do not close the
+     tab early. If it ends `blocked` asking for `aws sso login`, tell me to run it.
+3. **A blocked task waiting on a decision** (the PR's CI fails outside the change, the agent
+   stopped to ask, the fix rounds ran out, the pre-merge check failed): read why (`sadyanx show <id>`, `sadyanx log <id>`),
+   look into it if needed, and ask me for the decision. Then pass it to the agent with
+   `sadyanx run <id> --note "<the decision, in English>"`. The note goes into the task's
+   description, before the verbatim ticket. With a PR open, the agent gets a round with it, and
+   the harness pushes its commits to that same PR and watches its CI again. Without a PR, the
+   resumed session reads the updated description. Never commit or push to a task's branch
+   yourself, and never close or recreate its PR to unblock it.
 
 ## `list` / `show <id>` / `log <id>` / `kill [id]` / `unkill`
 
